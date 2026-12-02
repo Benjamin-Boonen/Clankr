@@ -95,6 +95,12 @@ class ConversationMemoryTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="memory-test")
         self.chat = Chat.objects.create(user=self.user, title="Memory test")
+        # These tests use tiny messages; disable the "enough older text piled up" threshold
+        # (it is covered in test_memory.py) so they exercise the checkpoint mechanics.
+        from unittest import mock
+        patcher = mock.patch.object(context, "REFRESH_MIN_CHARS", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_old_turns_become_a_hidden_incremental_checkpoint(self):
         for i in range(12):

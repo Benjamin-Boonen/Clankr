@@ -1,7 +1,11 @@
 # Compression audit (Claude, 2026-12-02)
 
 **Verdict:** the compaction *works as designed* on short/medium chats, but it fails in five specific, reproducible
-ways that explain hitting the context limit too often. Nothing here is fixed yet; this is a findings + fix-plan doc.
+ways that explain hitting the context limit too often. **Status: findings 1-5 fixed on 2026-12-02** (see `CONTEXT_COMPRESSION.md` for the new behaviour; tests in
+`test_context.py` and `test_memory.py`). After the fixes the sims show: memory intact (E1), agent prompts under
+budget (E2: 7.4k and 9.9k tokens), 13 summarizer requests instead of 54 (E4), backlog summarized (E5). Not fixed:
+the budget is still not tied to `num_ctx` / fixed overhead. Not tested against a live model.
+The table below is the original (pre-fix) evidence.
 
 ## How it was tested
 Fake Ollama (no real model), real `context.py` / `ollama.py` / `agent.py` code, Django test DB.

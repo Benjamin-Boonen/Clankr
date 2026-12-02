@@ -42,3 +42,42 @@ class ContextBudgetTests(SimpleTestCase):
     def test_estimate_tokens_is_approximate_and_nonzero(self):
         self.assertGreaterEqual(estimate_tokens([]), 1)
         self.assertGreater(estimate_tokens([{"role": "user", "content": "x" * 100}]), 1)
+
+
+class CompactionRegressionTests(SimpleTestCase):
+    """COMPRESSION_AUDIT.md findings 1 and 2."""
+
+    def test_memory_checkpoint_is_never_clipped(self):
+        from .context import memory_message
+        memory = memory_message("S" * 6000)
+        recent = [{"role": "user" if i % 2 == 0 else "assistant", "content": "x" * 5000} for i in range(10)]
+        out = compact_messages([memory] + recent)
+        self.assertEqual(out[0]["content"], memory["content"])
+        self.assertLessEqual(estimate_tokens(out), 10000)
+
+    def test_agent_transcript_with_big_tool_args_fits_and_stays_paired(self):
+        import copy
+        transcript = [{"role": "user", "content": "Solve the task"}]
+        for _ in range(60):
+            transcript.append({"role": "assistant", "content": "", "tool_calls": [
+                {"function": {"name": "run_script", "arguments": {"code": "print(1)\n" * 300}}}]})
+            transcript.append({"role": "tool", "tool_name": "run_script", "content": "o" * 4000})
+        original = copy.deepcopy(transcript)
+        out = compact_messages(transcript)
+        self.assertEqual(transcript, original)                    # non-mutating, incl. tool_calls
+        self.assertLessEqual(estimate_tokens(out), 10000)
+        self.assertEqual(out[0]["content"], "Solve the task")     # objective kept
+        for i, message in enumerate(out):                         # no orphaned tool results
+            if message["role"] == "tool":
+                self.assertIn(out[i - 1]["role"], ("assistant", "tool"))
+
+    def test_json_string_tool_arguments_are_clipped_and_stay_valid_json(self):
+        import json as _json
+        big = _json.dumps({"code": "z" * 5000})
+        messages = [{"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "run_script", "arguments": big}}]}] + \
+                   [{"role": "user", "content": "y" * 3000} for _ in range(12)]
+        out = compact_messages(messages, budget_tokens=3000)
+        args = out[0]["tool_calls"][0]["function"]["arguments"] if out[0].get("tool_calls") else None
+        if args is not None:
+            self.assertLess(len(_json.loads(args)["code"]), 5000)

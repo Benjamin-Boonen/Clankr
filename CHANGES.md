@@ -1,5 +1,16 @@
 # Clank.r changes — this patch (agent: Perplexity Computer session, 2026-10-24)
 
+## 2026-12-02 — Context compression fixes (agent: Claude, branch claude/compression-fixes)
+
+Fixes the five findings in `COMPRESSION_AUDIT.md`; behaviour is described in `CONTEXT_COMPRESSION.md`.
+- `context.py`: the memory checkpoint is never clipped; old tool-call arguments are clipped (deep copy, non-mutating);
+  deletion removes a message plus its tool results, so agent runs shrink; summarizing waits until enough older text
+  has piled up and runs in <=8k-char batches, saving progress after each.
+- `ollama.py` `summarize_history`: sends `num_ctx`, asks for <900 words, retries shorter / trims when cut off.
+- Tests: `test_context.py` (3 new), `test_memory.py` (new), `tests.py` memory tests disable the new threshold.
+- New env vars: `CLANKR_MEMORY_REFRESH_CHARS` (14000), `CLANKR_MEMORY_BATCH_CHARS` (8000).
+- Not done: tie the history budget to the real `num_ctx`; semantic memory for agent mode; live-model test.
+
 ## 2026-11-11 — Message actions and AI family labels
 
 **UI change (branch: `ui/message-actions-ai-family-thought`)** — the message header now uses the selected model's family label instead of the generic `ai` label. Message actions are available on hover/focus on desktop and always visible on touch layouts.

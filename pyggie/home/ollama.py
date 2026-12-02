@@ -169,33 +169,62 @@ VISION_PROMPT = (
 )
 
 
+SUMMARY_PREDICT = 1800   # output cap for one memory update, in tokens (~1,350 words)
+SUMMARY_WORDS = 900      # length we ask for; must fit well inside SUMMARY_PREDICT
+
+
+def _summary_request(model, prompt):
+    """One non-streaming memory-update call. Returns (text, truncated).
+
+    Unlike a chat turn this call used to ignore num_ctx, so it ran at Ollama's small
+    default and failed with HTTP 400 on long prompts. It now sends a num_ctx that fits
+    the prompt plus the reply, reusing the size already learned for this model so the
+    model is not reloaded back and forth (COMPRESSION_AUDIT.md finding 3)."""
+    options = {"temperature": 0.1, "num_predict": SUMMARY_PREDICT}
+    need = int(len(prompt) / 3.5) + SUMMARY_PREDICT
+    known = _ctx_overrides.get(model, 0)
+    if need > (known or 4096):
+        known = min(MAX_NUM_CTX, math.ceil(need / NUM_CTX_STEP) * NUM_CTX_STEP)
+        _ctx_overrides[model] = known
+    if known:
+        options["num_ctx"] = known
+    response = requests.post(
+        f"{OLLAMA_BASE}/api/chat", timeout=180,
+        json={"model": model, "stream": False, "options": options, "think": False,
+              "messages": [{"role": "user", "content": prompt}]})
+    _check(response)
+    data = response.json()
+    text = (data.get("message", {}).get("content") or "").strip()
+    return text, data.get("done_reason") == "length"
+
+
 def summarize_history(model, previous_summary, turns):
     """Create an incremental semantic checkpoint using the active local model.
 
     This is a separate, tool-free request. It must never mutate or replace the source
     transcript; callers persist the result only after a successful response.
+    A reply cut off by the output cap is retried once with a shorter target; if it is
+    still cut off, it is trimmed back to its last complete line (never stored mid-sentence).
     """
     transcript = json.dumps(turns, ensure_ascii=False, separators=(",", ":"))
-    prompt = (
-        "Update the conversation memory below using the new chronological turns. "
-        "Return ONLY the updated memory in compact Markdown, not a reply to the user. "
-        "Preserve the user's goals, explicit constraints/preferences, decisions, corrections, "
-        "important facts, named entities, code/API details, completed work, unresolved issues, "
-        "and the exact next step where relevant. Remove repetition and obsolete transient details. "
-        "Clearly distinguish confirmed facts from hypotheses. Never invent missing information. "
-        "Keep useful technical specifics; do not retain greetings or conversational filler. "
-        "Aim for 1,500-3,000 words maximum, shorter when possible.\n\n"
-        "EXISTING MEMORY:\n" + ((previous_summary or "(none)")[:12000]) +
-        "\n\nNEW TURNS (JSON):\n" + transcript
-    )
-    response = requests.post(
-        f"{OLLAMA_BASE}/api/chat", timeout=180,
-        json={"model": model, "stream": False,
-              "options": {"temperature": 0.1, "num_predict": 1800},
-              "think": False,
-              "messages": [{"role": "user", "content": prompt}]})
-    _check(response)
-    return (response.json().get("message", {}).get("content") or "").strip()
+    text = ""
+    for words in (SUMMARY_WORDS, SUMMARY_WORDS // 2):
+        prompt = (
+            "Update the conversation memory below using the new chronological turns. "
+            "Return ONLY the updated memory in compact Markdown, not a reply to the user. "
+            "Preserve the user's goals, explicit constraints/preferences, decisions, corrections, "
+            "important facts, named entities, code/API details, completed work, unresolved issues, "
+            "and the exact next step where relevant. Remove repetition and obsolete transient details. "
+            "Clearly distinguish confirmed facts from hypotheses. Never invent missing information. "
+            "Keep useful technical specifics; do not retain greetings or conversational filler. "
+            f"Keep it under {words} words in total (shorter when possible); never exceed this.\n\n"
+            "EXISTING MEMORY:\n" + (previous_summary or "(none)") +
+            "\n\nNEW TURNS (JSON):\n" + transcript
+        )
+        text, truncated = _summary_request(model, prompt)
+        if not truncated:
+            return text
+    return text.rsplit("\n", 1)[0].strip() if "\n" in text else text
 
 
 def is_loaded(model):

@@ -1,35 +1,39 @@
-# Context compression and long-chat guidance
+# Context compression and long-chat guidance (current behaviour, 2026-12-02)
 
-## What this change does
-- Adds `pyggie/home/context.py` as a shared prompt-history utility used by ordinary chat and agent mode.
-- Estimates prompt size using serialized characters divided by four. This is a rough heuristic, not the tokenizer for the selected model.
-- Compacts only the API payload. The database transcript and the agent's stored run transcript are not rewritten.
-- Preserves the first user request and the newest messages verbatim; shortens older prose and tool-result content while keeping roles, tool names, tool-call metadata, and message order.
-- Emits a status notice when the uncompressed transcript exceeds 1.5 times the configured history budget, suggesting a fresh chat for better reliability.
-- Adds unit tests for non-mutating compaction, recent-message preservation, and pressure thresholds.
+Two layers keep the prompt inside a token budget. The database transcript is never rewritten; only the
+prompt sent to Ollama is reduced. Findings and evidence: `COMPRESSION_AUDIT.md`.
 
-## Current behavior and limits
-The initial history budget is 24,000 serialized characters (roughly 6,000 tokens under the characters/4 heuristic). The budget is deliberately conservative, but system prompts, images, model-specific tokenization, and Ollama's own context configuration mean this is not a hard context-window guarantee.
+## Layer 1: semantic memory (plain chat only)
+- A hidden `Message(role="memory")` row holds an incremental summary (`context.load_chat_memory`).
+- `context.refresh_chat_memory` runs before each reply (`views._prepare_history`) but does work only when the
+  un-summarized turns older than the last `CLANKR_RECENT_MESSAGES` (10) hold at least
+  `CLANKR_MEMORY_REFRESH_CHARS` characters (default 14,000 = 40% of the history budget).
+- Older turns are summarized in batches of at most `CLANKR_MEMORY_BATCH_CHARS` (8,000) characters; the checkpoint is
+  saved after each batch, so a failure keeps earlier progress. A first-batch failure raises (status "memory update skipped").
+- `ollama.summarize_history` sends a `num_ctx` that fits prompt + reply (reusing the size learned in `_ctx_overrides`),
+  asks for under 900 words (`SUMMARY_WORDS`), retries once at half that if the reply hit the output cap
+  (`done_reason == "length"`), and otherwise trims to the last complete line. It never stores a mid-sentence cut.
 
-Compaction is extractive clipping, not semantic summarization. It can discard useful details from old messages; it preserves the original objective and recent tail, but does not yet create a durable rolling summary or a one-click conversation handoff. The long-chat notice is a status event, not a button that automatically creates a new chat. Those are sensible follow-up improvements once this baseline is tested with the supported models and frontend.
+## Layer 2: compaction (`context.compact_messages`, chat and agent)
+- Budget: `CLANKR_HISTORY_TOKENS` (default 10,000), estimated as characters / 3.5. Not a tokenizer.
+- Order: drop old images, clip old message text, clip old tool-call string arguments, then spread the remaining
+  budget over all messages, then delete the oldest messages.
+- The memory checkpoint is never clipped (it only uses up budget). The first user message (the objective) is never deleted.
+- Deletion removes one message plus the tool results directly after it, so a tool call and its results stay paired.
+  This also works for agent runs (one user message, then only assistant/tool rounds).
+- Input is never mutated (tool_calls are deep-copied before clipping).
 
-## Why preserve the full transcript?
-The stored transcript remains the source of truth for reloads and auditability. Only the prompt sent to Ollama is compacted, so users do not lose their chat history when the model needs a smaller context.
+## Known limits / not done
+- The history budget is not tied to the real `num_ctx` and ignores the system prompt, tool schemas and reply reserve
+  (~16k context needed in the worst case). `ollama.open_chat` grows `num_ctx` on demand (`CONTEXT_AUTO_RESIZE.md`).
+- Agent mode has no semantic memory; it relies on layer 2 only.
+- Token counts are estimates; no live model test has been run (fake Ollama only).
 
-## Files and parallel-agent notes
-- `pyggie/home/context.py`: shared estimates, compaction, and pressure thresholds.
-- `pyggie/home/ollama.py`: ordinary chat uses the shared compactor and emits the long-chat notice.
-- `pyggie/home/agent.py`: agent mode uses the same compactor and notice; tool-call ordering remains intact.
-- `pyggie/home/test_context.py`: isolated tests for the shared helper.
-- Keep the helper's input non-mutating. If changing tool-message handling, test assistant tool calls and their corresponding tool results together.
-- Do not claim exact token counts unless a model-compatible tokenizer is integrated.
-
-## Validation
-Run from `pyggie/`:
-
+## Tests and simulations
 ```bash
-python manage.py check
-python manage.py test home
+cd pyggie && python manage.py test home
+python ../scripts/sim_compression.py   # E1-E4
+python ../scripts/sim_backlog.py       # E5
 ```
-
-Also manually test a long ordinary chat and a long agent run, verifying that the status notice appears, recent context remains available, tool calls still work, and the original transcript reloads intact. These commands have not been run by the remote editing session.
+Rules for other agents: keep compaction non-mutating; test tool calls together with their results; do not claim
+exact token counts unless a model-compatible tokenizer is integrated.
