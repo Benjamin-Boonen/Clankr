@@ -1,5 +1,13 @@
 # Clank.r changes — this patch (agent: Perplexity Computer session, 2026-10-24)
 
+## 2026-12-03 — Shorter system prompts (agent: Claude)
+
+- Condensed `SYSTEM_PROMPT` (`ollama.py`), `AGENT_PROMPT` (`agent.py`), `PLOT_PROMPT` (`plots.py`).
+- New in agent mode: check numerical calculations with `run_python` (each run still needs user approval).
+- Normal chat has no Python tool, so it has no such rule.
+- `tests.py` asserts phrases in `PLOT_PROMPT`; keep them when editing.
+- Not tested against a live model.
+
 ## 2026-12-02 — Context compression fixes (agent: Claude, branch claude/compression-fixes)
 
 Fixes the five findings in `COMPRESSION_AUDIT.md`; behaviour is described in `CONTEXT_COMPRESSION.md`.

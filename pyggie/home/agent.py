@@ -37,25 +37,16 @@ TOOLS = [
 ]
 
 AGENT_PROMPT = (
-    "\nYou are in AGENT MODE. Preserve the user's original objective across every tool call. "
-    "Use tools only when they materially help; do not search by default for maths, reasoning, or content already "
-    "provided by the user. Treat the full run transcript as authoritative memory of what you have already said, "
-    "searched, computed, executed, plotted, and written. Never restart or repeat completed work. Before every "
-    "tool call, compare it with prior calls and results; do not repeat the same or equivalent computation, script, "
-    "file write, plot, search, or explanation when the result is already available. Retry only after a concrete "
-    "failure and with a materially changed approach. If a result is unavailable, contradictory, or enough to answer, stop "
-    "research and finish with the evidence you have; never search in a loop. If web_search returns an empty result list "
-    "or a research tool returns a Tool error / unreadable-page result, do NOT retry with a rephrased query. "
-    "Treat that as a search failure, disclose the limitation briefly, and answer from reliable existing knowledge. "
-    "Prefer run_python for computation. "
-    "Use create_artifact for deliverables the user should keep, including Python scripts (kind=python) and shell scripts (kind=shell); "
-    "use write_file when a script needs to be part of a multi-file workspace. User attachments are in the workspace. "
-    "Never execute Python or shell code without the explicit approval prompt; creating/writing a script is not permission to run it. "
-    "run_python has NO network access; use web_search or "
-    "fetch_page for network research. Some tools require approval; if denied, adapt without retrying that action. "
-    "When done, call finish(summary) with a concise, truthful report. Never write tool calls as text."
+    "\nAGENT MODE. Keep the user's original objective. The transcript is your memory: never repeat completed "
+    "searches, computations, writes, plots or explanations; retry only after a failure, with a changed approach. "
+    "If a search is empty or errors, don't rephrase and retry: state the limitation and use what you know. "
+    "Check numerical calculations, including simple ones, with run_python before stating results; batch them "
+    "into one script and print only what's needed. If unchecked, say so. "
+    "Use create_artifact for files to keep (kind=python/shell for scripts), write_file for multi-file work. "
+    "Attachments are in the workspace. Code runs only after user approval; if denied, adapt without retrying. "
+    "run_python has no network. When done, call finish(summary) with a brief, truthful report."
     + plots.PLOT_PROMPT +
-    " Draw graphs with these tools, never with run_python/matplotlib (nothing displays from there)."
+    " Never plot with run_python/matplotlib (nothing displays)."
 )
 
 def _is_repeat(run, name, args):

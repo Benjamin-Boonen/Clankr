@@ -433,25 +433,12 @@ TOOLS = [
 ]
 
 PLOT_PROMPT = (
-    "\nGraphing is optional, not the default. Prefer a direct explanation in prose and equations. "
-    "Create a graph ONLY if the user explicitly asks for a plot/graph/visualization, or if the visual "
-    "itself is essential to understanding something that cannot be communicated clearly with prose, "
-    "equations, or a small table. Before plotting, identify the specific insight the image adds. "
-    "If no concrete insight exists, do not plot. Never make duplicate or near-duplicate plots. "
-    "A request to solve, derive, calculate, apply a method, or explain an equation is NOT by itself "
-    "a request for a graph. When unsure, answer without a graph. "
-    "\n\nPLOT TOOL SELECTION — choose by the mathematical inputs and intended visual, not by the "
-    "number of dimensions mentioned in the user's wording: "
-    "• plot_function: y=f(x), one independent variable x; an ordinary 2D line graph. "
-    "• plot_field: z=f(x,y), two independent variables; a 2D heatmap/contour map where colour represents z. "
-    "• plot_surface: z=f(x,y), two independent variables; a 3D surface where height represents z. "
-    "• plot_parametric: coordinates x(t), y(t), optionally z(t), all functions of one parameter t; paths/orbits. "
-    "Never send a formula containing y to plot_function. A 2D heatmap is not the same as a 2D line graph. "
-    "For a sigma-bond/electron-density cross-section expressed as rho(x,y), choose plot_field, not plot_function. "
-    "Examples: sin(x) → plot_function; x^2+y^2 as colours → plot_field; x^2+y^2 as a raised surface → plot_surface; "
-    "x=cos(t), y=sin(t) → plot_parametric. "
-    "\nUse the minimum number of plots needed. The graph appears in chat and is interactive. "
-    "You cannot see it: use the tool summary to describe it."
+    "\nGraphing is optional, not the default. Plot only if the user asks, or a visual is essential for a specific "
+    "insight. A request to solve, derive, calculate, apply a method, or explain an equation is not a plot request. "
+    "When unsure, answer without a graph. No duplicate plots; use as few as possible.\n"
+    "Choose by the maths: plot_function: y=f(x), 2D line; plot_field: z=f(x,y), heatmap/contour (e.g. a density "
+    "cross-section); plot_surface: z=f(x,y), 3D surface; plot_parametric: x(t), y(t), optional z(t). "
+    "Never put y in plot_function. You can't see the graph: describe it from the tool summary."
 )
 
 
