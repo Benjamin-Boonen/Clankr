@@ -397,6 +397,63 @@
       box-shadow: 0 0 6px var(--accent2);
     }
 
+    /* ─── resource monitor ─── */
+    .resource-monitor {position:relative; display:flex; align-items:center; flex-shrink:0}
+    .resource-monitor-trigger {display:flex; align-items:center; gap:9px; min-height:34px; padding:4px 9px;
+      border:1px solid var(--border); border-radius:8px; background:transparent; color:var(--text);
+      font:11px var(--font-mono); cursor:pointer; white-space:nowrap}
+    .resource-monitor-trigger:hover,.resource-monitor-trigger[aria-expanded="true"] {background:var(--surface2); border-color:var(--border2)}
+    .rm-summary {display:flex; align-items:center; gap:5px}
+    .rm-summary-label {color:var(--muted); font-size:9px; letter-spacing:.06em}
+    .rm-summary-value {min-width:28px; text-align:right; font-size:11px}
+    .rm-summary-track {width:38px; height:4px; overflow:hidden; border-radius:5px; background:var(--surface2)}
+    .rm-summary-fill {height:100%; width:0; border-radius:5px; background:var(--accent); transition:width .25s ease}
+    .rm-summary-fill.gpu {background:#78a9e8}
+    .rm-chevron {width:12px; height:12px; color:var(--muted); transition:transform .18s ease}
+    .resource-monitor-trigger[aria-expanded="true"] .rm-chevron {transform:rotate(180deg)}
+    .resource-monitor-panel {position:absolute; z-index:30; top:calc(100% + 10px); right:0; width:min(390px,calc(100vw - 24px));
+      max-height:min(75vh,680px); overflow:auto; padding:16px; border:1px solid var(--border2);
+      border-radius:12px; background:var(--surface); box-shadow:0 16px 48px #0008; color:var(--text)}
+    .resource-monitor-panel[hidden] {display:none}
+    .rm-panel-head {display:flex; align-items:center; justify-content:space-between; margin-bottom:13px}
+    .rm-panel-title {font:11px var(--font-mono); letter-spacing:.12em; color:var(--muted)}
+    .rm-live {font:9px var(--font-mono); color:var(--accent); letter-spacing:.08em}
+    .rm-live::before {content:""; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:var(--accent)}
+    .rm-overview {display:grid; grid-template-columns:1fr 1fr; gap:9px}
+    .rm-stat {padding:11px; border:1px solid var(--border); border-radius:9px; background:var(--bg)}
+    .rm-stat-label {font:9px var(--font-mono); letter-spacing:.1em; color:var(--muted); text-transform:uppercase}
+    .rm-stat-value {font:22px var(--font-mono); line-height:1.5}
+    .rm-stat-sub {font-size:10px; color:var(--muted)}
+    .rm-section {margin-top:16px}
+    .rm-section-title {margin-bottom:9px; font:10px var(--font-mono); letter-spacing:.1em; color:var(--muted); text-transform:uppercase}
+    .rm-cores {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px}
+    .rm-core-head,.rm-line-head {display:flex; justify-content:space-between; gap:6px; font:9px var(--font-mono); color:var(--muted)}
+    .rm-track {height:6px; overflow:hidden; border-radius:8px; background:var(--surface2)}
+    .rm-fill {height:100%; width:0; border-radius:8px; background:var(--accent); transition:width .25s ease}
+    .rm-fill.gpu {background:#78a9e8}
+    .rm-fill.high {background:#d59a55}
+    .rm-line {display:grid; gap:5px; margin-top:9px}
+    .rm-line-head strong {font-weight:400; color:var(--text)}
+    .rm-model {padding:10px; border:1px solid var(--border); border-radius:8px; margin-top:8px}
+    .rm-model-name {font:11px var(--font-mono); overflow-wrap:anywhere; margin-bottom:8px}
+    .rm-model-bar {display:flex; height:9px; overflow:hidden; border-radius:8px; background:var(--surface2)}
+    .rm-model-gpu {background:#78a9e8; width:0}
+    .rm-model-cpu {background:var(--accent); flex:1}
+    .rm-legend {display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-top:7px; font:9px var(--font-mono); color:var(--muted)}
+    .rm-empty {font-size:11px; color:var(--muted); padding:7px 0}
+    .rm-foot {margin-top:13px; font-size:9px; color:var(--muted)}
+    @media(max-width:760px) {
+      .resource-monitor-trigger {gap:6px; padding:4px 7px}
+      .rm-summary-track {width:24px}
+      .rm-summary-label {display:none}
+      .resource-monitor-panel {right:-4px}
+    }
+    @media(max-width:430px) {
+      .resource-monitor-trigger {min-height:30px}
+      .rm-summary-track {display:none}
+      .rm-summary-value {min-width:22px}
+    }
+
     .topbar-actions {
       display: flex;
       gap: 8px;
@@ -1441,6 +1498,36 @@
             <span class="ag-sw" aria-hidden="true"></span>
             <span class="ag-txt">Thinking</span>
           </label>
+        </div>
+        <div class="resource-monitor" id="resourceMonitor" data-endpoint="{% url 'resource_monitor' %}">
+          <button type="button" class="resource-monitor-trigger" id="resourceMonitorToggle"
+                  aria-expanded="false" aria-controls="resourceMonitorPanel" title="Show CPU, GPU and model memory usage">
+            <span class="rm-summary"><span class="rm-summary-label">CPU</span><strong class="rm-summary-value" id="rmCpuValue">—</strong><span class="rm-summary-track"><span class="rm-summary-fill" id="rmCpuFill"></span></span></span>
+            <span class="rm-summary"><span class="rm-summary-label">GPU</span><strong class="rm-summary-value" id="rmGpuValue">—</strong><span class="rm-summary-track"><span class="rm-summary-fill gpu" id="rmGpuFill"></span></span></span>
+            <svg class="rm-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <section class="resource-monitor-panel" id="resourceMonitorPanel" aria-label="System resource monitor" hidden>
+            <div class="rm-panel-head"><span class="rm-panel-title">SYSTEM MONITOR</span><span class="rm-live" id="rmLive">LIVE</span></div>
+            <div class="rm-overview">
+              <div class="rm-stat"><div class="rm-stat-label">CPU total</div><div class="rm-stat-value" id="rmCpuTotal">—</div><div class="rm-stat-sub" id="rmCpuCount">—</div></div>
+              <div class="rm-stat"><div class="rm-stat-label">GPU utilization</div><div class="rm-stat-value" id="rmGpuTotal">—</div><div class="rm-stat-sub" id="rmGpuName">Detecting GPU…</div></div>
+            </div>
+            <div class="rm-section">
+              <div class="rm-section-title">CPU · PER CORE</div>
+              <div class="rm-cores" id="rmCores"><div class="rm-empty">Waiting for CPU readings…</div></div>
+            </div>
+            <div class="rm-section">
+              <div class="rm-section-title">MEMORY</div>
+              <div class="rm-line"><div class="rm-line-head"><span>System RAM</span><strong id="rmRamText">—</strong></div><div class="rm-track"><div class="rm-fill" id="rmRamFill"></div></div></div>
+              <div class="rm-line"><div class="rm-line-head"><span>GPU VRAM</span><strong id="rmVramText">—</strong></div><div class="rm-track"><div class="rm-fill gpu" id="rmVramFill"></div></div></div>
+              <div class="rm-line-head" style="margin-top:7px"><span id="rmGpuTemp">GPU temperature —</span><span id="rmGpuVendor"></span></div>
+            </div>
+            <div class="rm-section">
+              <div class="rm-section-title">MODEL PLACEMENT · OLLAMA</div>
+              <div id="rmModels"><div class="rm-empty">Checking loaded models…</div></div>
+            </div>
+            <div class="rm-foot" id="rmUpdated">Updates every 2 seconds · Pauses in background tabs</div>
+          </section>
         </div>
         <div class="topbar-actions">
           <button class="icon-btn" title="Artifacts" onclick="openArtifacts()">
@@ -2999,6 +3086,107 @@
       document.addEventListener('visibilitychange', start);
       resize();
       start();
+    })();
+  </script>
+
+  <script>
+    // Resource monitor is read-only and independent of chat streams.
+    (() => {
+      const root = document.getElementById('resourceMonitor');
+      if (!root) return;
+      const panel = document.getElementById('resourceMonitorPanel');
+      const toggle = document.getElementById('resourceMonitorToggle');
+      const endpoint = root.dataset.endpoint;
+      const $ = id => document.getElementById(id);
+      const pct = value => Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
+      const fmtBytes = bytes => {
+        if (!Number.isFinite(bytes)) return '—';
+        const units = ['B','KB','MB','GB','TB'];
+        let value = bytes, i = 0;
+        while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+        return value.toFixed(i > 1 ? 1 : 0) + ' ' + units[i];
+      };
+      const fmtMiB = value => Number.isFinite(value) ? (value >= 1024 ? (value/1024).toFixed(1)+' GB' : Math.round(value)+' MB') : '—';
+      const setBar = (id, value) => { const el=$(id); if (el) el.style.width=(pct(value) ?? 0)+'%'; };
+      const setText = (id, value) => { const el=$(id); if (el) el.textContent=value; };
+      function render(data) {
+        const cpu = data.cpu || {}, gpu = data.gpu || {}, mem = data.memory || {};
+        const cpuPct = pct(cpu.percent), gpuPct = gpu.available ? pct(gpu.utilization) : null;
+        setText('rmCpuValue', cpuPct === null ? '—' : Math.round(cpuPct)+'%');
+        setText('rmGpuValue', gpuPct === null ? '—' : Math.round(gpuPct)+'%');
+        setBar('rmCpuFill', cpuPct); setBar('rmGpuFill', gpuPct);
+        setText('rmCpuTotal', cpuPct === null ? '—' : cpuPct.toFixed(1)+'%');
+        setText('rmCpuCount', (cpu.logical_count || 0)+' logical threads');
+        setText('rmGpuTotal', gpuPct === null ? 'N/A' : gpuPct.toFixed(1)+'%');
+        setText('rmGpuName', gpu.available ? (gpu.name || gpu.vendor || 'GPU detected') : 'No supported GPU telemetry');
+        setText('rmGpuVendor', gpu.vendor || '');
+        setText('rmGpuTemp', gpu.temperature === null || gpu.temperature === undefined ? 'GPU temperature unavailable' : 'GPU temperature '+gpu.temperature+'°C');
+        const cores=$('rmCores');
+        cores.replaceChildren();
+        (cpu.cores || []).forEach((value,index) => {
+          const item=document.createElement('div'); item.className='rm-core';
+          const head=document.createElement('div'); head.className='rm-core-head';
+          const name=document.createElement('span'); name.textContent='C'+index;
+          const val=document.createElement('span'); val.textContent=value.toFixed(0)+'%';
+          head.append(name,val);
+          const track=document.createElement('div'); track.className='rm-track';
+          const fill=document.createElement('div'); fill.className='rm-fill'+(value>=85?' high':''); fill.style.width=pct(value)+'%';
+          track.append(fill); item.append(head,track); cores.append(item);
+        });
+        if (!cpu.cores || !cpu.cores.length) cores.textContent='Per-core readings unavailable';
+        const ramPct=pct(mem.percent);
+        setText('rmRamText', ramPct===null?'—':fmtBytes(mem.used)+' / '+fmtBytes(mem.total)+' · '+ramPct.toFixed(0)+'%');
+        setBar('rmRamFill',ramPct);
+        const vramTotal=Number(gpu.memory_total), vramUsed=Number(gpu.memory_used);
+        const vramPct=Number.isFinite(vramTotal)&&vramTotal>0&&Number.isFinite(vramUsed)?vramUsed/vramTotal*100:null;
+        setText('rmVramText',vramPct===null?'Unavailable':fmtMiB(vramUsed)+' / '+fmtMiB(vramTotal)+' · '+vramPct.toFixed(0)+'%');
+        setBar('rmVramFill',vramPct);
+        const models=$('rmModels'); models.replaceChildren();
+        if (!data.ollama_available) {
+          models.textContent='Ollama is currently unavailable.';
+        } else if (!data.models || !data.models.length) {
+          models.textContent='No models currently loaded.';
+        } else {
+          data.models.forEach(model => {
+            const gpuShare = Math.max(0,Math.min(100,model.gpu_percent ?? 0));
+            const card=document.createElement('div'); card.className='rm-model';
+            const name=document.createElement('div'); name.className='rm-model-name'; name.textContent=model.name;
+            const bar=document.createElement('div'); bar.className='rm-model-bar';
+            const gpuPart=document.createElement('div'); gpuPart.className='rm-model-gpu'; gpuPart.style.width=gpuShare+'%';
+            const cpuPart=document.createElement('div'); cpuPart.className='rm-model-cpu'; cpuPart.style.flex='0 0 '+(100-gpuShare)+'%';
+            bar.append(gpuPart,cpuPart);
+            const legend=document.createElement('div'); legend.className='rm-legend';
+            const gpuLabel=document.createElement('span'); gpuLabel.textContent='GPU · '+fmtBytes(model.size_vram);
+            const cpuLabel=document.createElement('span'); cpuLabel.textContent='CPU · '+fmtBytes(model.size_cpu);
+            legend.append(gpuLabel,cpuLabel);
+            card.append(name,bar,legend); models.append(card);
+          });
+        }
+        setText('rmUpdated','Updated '+new Date().toLocaleTimeString());
+      }
+      async function refresh() {
+        if (document.hidden) return;
+        try {
+          const response=await fetch(endpoint,{credentials:'same-origin',headers:{'Accept':'application/json'}});
+          if (!response.ok) throw new Error('HTTP '+response.status);
+          render(await response.json());
+          $('rmLive').textContent='LIVE';
+        } catch (error) {
+          $('rmLive').textContent='OFFLINE';
+          setText('rmUpdated','Telemetry temporarily unavailable');
+        }
+      }
+      function setOpen(open) {
+        panel.hidden=!open;
+        toggle.setAttribute('aria-expanded',String(open));
+        if (open) refresh();
+      }
+      toggle.addEventListener('click',()=>setOpen(panel.hidden));
+      document.addEventListener('click',event=>{if(!root.contains(event.target))setOpen(false);});
+      document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){setOpen(false);toggle.focus();}});
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+      refresh();
+      window.setInterval(refresh,2000);
     })();
   </script>
 
