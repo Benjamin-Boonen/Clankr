@@ -2,14 +2,14 @@
 import json
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, StreamingHttpResponse
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_GET
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.shortcuts import render, get_object_or_404
 from .models import Chat, Message, AgentRun, Artifact
 from . import agent, files, plots
 from django.http import HttpResponse
 from django.core.cache import cache
-from . import ollama, context
+from . import ollama, context, monitor
 
 
 def _stop_key(chat_id):
@@ -64,6 +64,13 @@ def _as_sse(gen):
         except StopIteration as e:
             return e.value
         yield f"data: {json.dumps({kind: value})}\n\n"
+
+
+@login_required
+@require_GET
+def resource_monitor(request):
+    """Return best-effort host and Ollama telemetry for the signed-in user."""
+    return JsonResponse(monitor.get_metrics())
 
 
 @login_required

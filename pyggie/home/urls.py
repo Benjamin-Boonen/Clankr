@@ -4,6 +4,7 @@ from . import views
 
 urlpatterns = [
     path('',                    views.index,       name='index'),
+    path('monitor/',            views.resource_monitor, name='resource_monitor'),
     path('chat/<int:chat_id>/', views.get_chat,    name='get_chat'),
     path('chat/<int:chat_id>/delete/', views.delete_chat, name='delete_chat'),
     path('send/',               views.send_message, name='send_message'),
