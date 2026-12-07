@@ -117,6 +117,7 @@ def _collect():
         "logical_count": len(per_core),
     }
     memory = psutil.virtual_memory()
+    models, ollama_available = _model_metrics()
     return {
         "cpu": cpu,
         "memory": {
@@ -124,8 +125,8 @@ def _collect():
             "available": int(memory.available), "percent": round(memory.percent, 1),
         },
         "gpu": _gpu_metrics(),
-        "models": _model_metrics()[0],
-        "ollama_available": _model_metrics()[1],
+        "models": models,
+        "ollama_available": ollama_available,
     }
 
 
