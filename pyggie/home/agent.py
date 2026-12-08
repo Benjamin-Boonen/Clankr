@@ -337,6 +337,10 @@ def _model_round(model, run, allow_tools=True, allow_thinking=True):
         for call in calls:
             call["function"]["arguments"] = ollama.parse_args(call["function"].get("arguments"))
         run.last_finish_reason = finish_reason
+        logger.info(
+            "Agent model generation finished: model=%s reason=%s output_chars=%d tool_calls=%d",
+            model, finish_reason, sum(len(part) for part in text), len(calls),
+        )
         run.last = ("".join(text), calls)
     finally:
         resp.close()
@@ -435,6 +439,17 @@ def drive(run, model):
                 break
             if not more.strip() or getattr(run, "last_finish_reason", None) not in ("length", "max_tokens"):
                 break
+        if (not calls and getattr(run, "last_finish_reason", None) in ("length", "max_tokens")
+                and continuation_count >= 2):
+            warning = (
+                "\n\n> **Response may be incomplete:** the model reached its context/generation "
+                "limit after the automatic continuation attempts. Try a shorter prompt or a new chat."
+            )
+            yield "token", warning
+            logger.warning(
+                "Agent answer remains truncated after %d continuation attempts: model=%s run=%s",
+                continuation_count, model, run.id,
+            )
         if not calls:
             if not text.strip():
                 # Some local reasoning models emit only hidden thinking, then stop.
