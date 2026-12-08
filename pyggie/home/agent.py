@@ -160,6 +160,96 @@ def _working_state_prompt(run):
 
 
 
+def _agent_memory_boundary(transcript, recent=RECENT_MESSAGES):
+    """Choose a prefix to summarize without splitting an assistant tool call from its results."""
+    boundary = max(0, len(transcript) - recent)
+    # If the first retained message is a tool result, include the rest of that
+    # tool-result group in the summarized prefix as well.
+    while boundary < len(transcript) and transcript[boundary].get("role") == "tool":
+        boundary += 1
+    return boundary
+
+
+def _agent_memory_payload(message):
+    """Turn one old agent message into bounded, summarizer-friendly text."""
+    role = message.get("role", "user")
+    content = str(message.get("content") or "")
+    if role == "assistant":
+        for call in message.get("tool_calls") or []:
+            fn = call.get("function") or {}
+            name = fn.get("name", "unknown")
+            args = ollama.parse_args(fn.get("arguments"))
+            if isinstance(args, dict):
+                args = {
+                    key: (value[:1200] + "…[argument excerpted; full call remains in transcript]")
+                    if isinstance(value, str) and len(value) > 1200 else value
+                    for key, value in args.items()
+                }
+            content += f"\n[Tool call: {name} {json.dumps(args, ensure_ascii=False)}]"
+    elif role == "tool":
+        content = f"[Tool result from {message.get('tool_name', 'unknown')}]\n{content}"
+    return {"role": role, "content": content[:6000]}
+
+
+def _agent_memory_batches(indexed_payloads):
+    """Yield indexed summarizer batches bounded by the shared memory batch size."""
+    batch, size = [], 0
+    for index, payload in indexed_payloads:
+        item_size = len(payload["content"])
+        if batch and size + item_size > context.BATCH_CHARS:
+            yield batch
+            batch, size = [], 0
+        batch.append((index, payload))
+        size += item_size
+    if batch:
+        yield batch
+
+
+def _refresh_agent_memory(run, transcript, model):
+    """Incrementally summarize old AgentRun messages without changing its durable transcript.
+
+    The summary and the number of transcript entries it covers live in the existing
+    working-state record, so approval pauses/resumes retain the checkpoint without a
+    schema migration. The newest message tail and all original messages remain intact.
+    """
+    state = _working_state(run)
+    summary = state.get("transcript_summary", "")
+    summarized_count = min(int(state.get("summarized_count", 0)), len(transcript))
+    boundary = _agent_memory_boundary(transcript)
+    if boundary <= summarized_count:
+        return summary, summarized_count, False
+
+    indexed = [
+        (index, _agent_memory_payload(message))
+        for index, message in enumerate(transcript[summarized_count:boundary], start=summarized_count)
+        if message.get("role") != "system"
+    ]
+    if sum(len(payload["content"]) for _, payload in indexed) < context.REFRESH_MIN_CHARS:
+        return summary, summarized_count, False
+
+    changed = False
+    for batch in _agent_memory_batches(indexed):
+        updated = ollama.summarize_history(model, summary, [payload for _, payload in batch])
+        if not isinstance(updated, str) or len(updated.strip()) < 40:
+            break
+        summary = updated.strip()[:24000]
+        summarized_count = batch[-1][0] + 1
+        state["transcript_summary"] = summary
+        state["summarized_count"] = summarized_count
+        changed = True
+    return summary, summarized_count, changed
+
+
+def _agent_prompt_transcript(transcript, summary, summarized_count):
+    """Replace only the summarized prefix with its checkpoint; preserve system context and recent tail."""
+    prefix = transcript[:summarized_count]
+    retained_system = [message for message in prefix if message.get("role") == "system"]
+    recent = transcript[summarized_count:]
+    memory = context.memory_message(summary)
+    return retained_system + ([memory] if memory else []) + recent
+
+
+
 def _research_result_is_empty(name, content):
     """Recognize an empty/failed research result so rephrased retries cannot loop."""
     content = (content or "").strip()
@@ -306,14 +396,25 @@ def _model_round(model, run, allow_tools=True, allow_thinking=True):
               _working_state_prompt(run))
     # Persistence metadata is stored in AgentRun.msgs but is not an Ollama chat role.
     transcript = [m for m in run.msgs if not m.get(STATE_MARKER)]
-    pressure = context.context_pressure(run.msgs)
+    try:
+        summary, summarized_count, memory_changed = _refresh_agent_memory(run, transcript, model)
+    except Exception as exc:
+        summary = _working_state(run).get("transcript_summary", "")
+        summarized_count = int(_working_state(run).get("summarized_count", 0))
+        memory_changed = False
+        ollama.logger.warning("Agent transcript memory update skipped: %s", exc)
+        yield "status", f"Agent memory update skipped: {ollama.friendly_error(exc)}"
+    if memory_changed:
+        yield "status", "Updated compact Agent Mode memory; the full run transcript remains saved."
+    prompt_transcript = _agent_prompt_transcript(transcript, summary, summarized_count)
+    pressure = context.context_pressure(prompt_transcript)
     if pressure["suggest_new_chat"] and not getattr(run, "context_notice_sent", False):
         run.context_notice_sent = True
         yield "status", ("This conversation is very long. Its full history is saved, but "
                          "starting a new chat with a handoff summary may improve reliability.")
     payload = {"model": model, "stream": True,
                "options": {"temperature": 0.2, "num_predict": 4096},
-               "messages": [{"role": "system", "content": system}] + _compact_messages(transcript)}
+               "messages": [{"role": "system", "content": system}] + _compact_messages(prompt_transcript)}
     if "thinking" in caps: payload["think"] = allow_thinking
     if allow_tools and "tools" in caps: payload["tools"] = TOOLS
     resp = yield from ollama.open_chat(payload, timeout=(15, 180))   # grows num_ctx on "exceeds context" errors
