@@ -119,17 +119,42 @@ def next_num_ctx(model, prompt_tokens, current, num_predict=0):
     return new
 
 
-def open_chat(payload, **kwargs):
-    """POST a streaming /api/chat request, growing num_ctx when Ollama says the prompt doesn't fit.
+def ensure_context_budget(payload):
+    """Reserve context for both the estimated prompt and the requested output.
 
-    Use as `resp = yield from open_chat(payload, ...)` inside an event generator: it yields
-    ("status", text) events while resizing and returns the open response. Mutates
-    payload["options"]["num_ctx"]. Other Ollama errors raise RuntimeError as before.
+    Ollama can otherwise stop at the context boundary even when num_predict has
+    not been reached. The estimate is deliberately conservative; open_chat still
+    handles tokenizer differences through its existing HTTP-400 resize fallback.
+    Returns (previous_context, selected_context).
     """
     model = payload["model"]
     options = payload.setdefault("options", {})
-    if model in _ctx_overrides:
-        options["num_ctx"] = _ctx_overrides[model]
+    previous = max(4096, int(options.get("num_ctx") or 0), _ctx_overrides.get(model, 0))
+    prompt_tokens = context.estimate_tokens(payload.get("messages", []))
+    output_tokens = max(0, int(options.get("num_predict") or 0))
+    required = prompt_tokens + output_tokens + 256
+    selected = previous
+    if required > previous:
+        selected = next_num_ctx(model, prompt_tokens, previous, output_tokens + 256)
+    options["num_ctx"] = selected
+    if selected > 4096:
+        _ctx_overrides[model] = max(selected, _ctx_overrides.get(model, 0))
+    return previous, selected
+
+
+def open_chat(payload, **kwargs):
+    """POST a streaming /api/chat request with room for prompt and answer tokens.
+
+    Use as `resp = yield from open_chat(payload, ...)` inside an event generator: it yields
+    ("status", text) events while sizing/resizing the context and returns the open response.
+    Mutates payload["options"]["num_ctx"]. Other Ollama errors raise RuntimeError as before.
+    """
+    model = payload["model"]
+    options = payload.setdefault("options", {})
+    previous, selected = ensure_context_budget(payload)
+    if selected > previous:
+        yield "status", (f"Reserving a {selected:,}-token context window for this prompt and answer. "
+                         "The model may take longer to load.")
     for attempt in range(MAX_CTX_RETRIES + 1):
         resp = requests.post(f"{OLLAMA_BASE}/api/chat", json=payload, stream=True, **kwargs)
         if resp.ok:
@@ -526,6 +551,11 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
                 "Answer the original request using the conversation and available evidence."})
             continue
 
+        logger.info(
+            "Ollama generation finished: model=%s reason=%s output_chars=%d tool_calls=%d",
+            model, finish_reason, len(text), len(tool_calls),
+        )
+
         # No tool calls: this is the user-facing answer. Ollama's final chunk
         # identifies generation-limit stops; do not infer truncation from text.
         if (text.strip() and finish_reason in ("length", "max_tokens")
@@ -542,4 +572,13 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
             # Keep round_no unchanged: continuations are bounded separately
             # and must not consume the tool/research round budget.
             continue
+        if finish_reason in ("length", "max_tokens"):
+            logger.warning(
+                "Answer remains truncated after %d continuation attempts: model=%s",
+                continuation_count, model,
+            )
+            yield "token", (
+                "\\n\\n> **Response may be incomplete:** the model reached its context/generation "
+                "limit after the automatic continuation attempts. Try a shorter prompt or a new chat."
+            )
         return
