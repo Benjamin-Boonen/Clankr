@@ -48,7 +48,7 @@ separate safety net; do not treat it as a substitute for compaction.
 
 - Agent Mode also maintains an incremental in-run semantic checkpoint inside its existing
   `AgentRun.msgs` working-state record. It summarizes older user/assistant/tool exchanges in
-  bounded batches, keeps the newest message tail intact, and leaves the full run transcript
+  target-sized batches, keeps the newest message tail intact, and leaves the full run transcript
   untouched for auditability and tool-result reuse. Assistant tool-call messages are summarized
   in the same batch as their corresponding tool results, so prompt compaction never leaves an
   orphaned half-exchange at the summary boundary.
