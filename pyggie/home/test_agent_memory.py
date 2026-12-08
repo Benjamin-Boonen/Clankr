@@ -54,7 +54,7 @@ class AgentTranscriptMemoryTests(SimpleTestCase):
         run = self._run(transcript)
         batches = []
 
-        def summarize(previous, turns):
+        def summarize(model, previous, turns):
             batches.append(turns)
             return "M" * 80
 
