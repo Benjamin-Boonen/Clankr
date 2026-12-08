@@ -107,13 +107,13 @@ def next_num_ctx(model, prompt_tokens, current, num_predict=0):
     cap = MAX_NUM_CTX
     if model_max := get_max_ctx(model):
         cap = min(cap, model_max)
-    if prompt_tokens >= cap:
-        raise ContextTooLarge(
-            f"This conversation (~{prompt_tokens:,} tokens) doesn't fit the largest context window "
-            f"allowed ({cap:,} tokens). Start a new chat or remove attachments. "
-            "(To allow more, raise CLANKR_MAX_NUM_CTX if your GPU has the memory.)")
     want = prompt_tokens + (num_predict or 0)
-    new = min(cap, math.ceil(want / NUM_CTX_STEP) * NUM_CTX_STEP)
+    if want > cap:
+        raise ContextTooLarge(
+            f"The estimated prompt plus requested answer (~{want:,} tokens) exceeds the largest "
+            f"context window allowed ({cap:,} tokens). Start a new chat, shorten the prompt, "
+            "or raise CLANKR_MAX_NUM_CTX if the host has enough memory.")
+    new = math.ceil(want / NUM_CTX_STEP) * NUM_CTX_STEP
     if new <= current:
         raise ContextTooLarge(f"Context window is already at its limit ({current:,} tokens).")
     return new
