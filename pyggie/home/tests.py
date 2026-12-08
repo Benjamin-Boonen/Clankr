@@ -555,3 +555,101 @@ class AgentThinkingPrivacyTests(SimpleTestCase):
         self.assertFalse(any(kind == "thinking" for kind, _ in events))
         self.assertIn(("token", "Here is the continuation."), events)
         self.assertTrue(self_payload[0]["think"])
+
+
+
+class OllamaContextBudgetTests(SimpleTestCase):
+    def setUp(self):
+        self.original_overrides = dict(ollama._ctx_overrides)
+        ollama._ctx_overrides.clear()
+
+    def tearDown(self):
+        ollama._ctx_overrides.clear()
+        ollama._ctx_overrides.update(self.original_overrides)
+
+    def test_open_chat_reserves_prompt_and_output_context(self):
+        payload = {
+            "model": "budget-test",
+            "messages": [{"role": "user", "content": "A long prompt"}],
+            "options": {"num_predict": 4096},
+        }
+        response = SimpleNamespace(ok=True, close=lambda: None)
+        with (
+            mock.patch.object(ollama.context, "estimate_tokens", return_value=3000),
+            mock.patch.object(ollama, "get_max_ctx", return_value=16384),
+            mock.patch.object(ollama.requests, "post", return_value=response),
+        ):
+            stream = ollama.open_chat(payload)
+            events = []
+            while True:
+                try:
+                    events.append(next(stream))
+                except StopIteration as stopped:
+                    result = stopped.value
+                    break
+
+        self.assertIs(result, response)
+        self.assertEqual(payload["options"]["num_ctx"], 8192)
+        self.assertEqual(ollama._ctx_overrides["budget-test"], 8192)
+        self.assertTrue(any(kind == "status" for kind, _ in events))
+
+    def test_open_chat_refuses_to_exceed_model_context_limit(self):
+        payload = {
+            "model": "small-context",
+            "messages": [{"role": "user", "content": "A long prompt"}],
+            "options": {"num_predict": 4096},
+        }
+        with (
+            mock.patch.object(ollama.context, "estimate_tokens", return_value=3000),
+            mock.patch.object(ollama, "get_max_ctx", return_value=4096),
+            mock.patch.object(ollama.requests, "post") as post,
+        ):
+            stream = ollama.open_chat(payload)
+            with self.assertRaises(ollama.ContextTooLarge):
+                next(stream)
+        post.assert_not_called()
+
+    def test_chat_stream_warns_when_bounded_continuations_still_hit_limit(self):
+        class Resp:
+            def iter_lines(self):
+                chunk = {
+                    "message": {"content": "partial answer"},
+                    "done": True,
+                    "done_reason": "length",
+                }
+                return iter([json.dumps(chunk).encode()])
+            def close(self):
+                pass
+
+        def fake_open_chat(payload, **kwargs):
+            if False:
+                yield None
+            return Resp()
+
+        with (
+            mock.patch.object(ollama, "get_caps", return_value=("completion",)),
+            mock.patch.object(ollama, "is_loaded", return_value=True),
+            mock.patch.object(ollama, "open_chat", side_effect=fake_open_chat),
+        ):
+            events = list(ollama.chat_stream("test-model", [{"role": "user", "content": "Explain"}]))
+
+        tokens = "".join(value for kind, value in events if kind == "token")
+        self.assertIn("Response may be incomplete", tokens)
+        self.assertEqual(sum(kind == "token" and value == "partial answer" for kind, value in events), 3)
+
+    def test_agent_warns_when_bounded_continuations_still_hit_limit(self):
+        def fake_model_round(model, run, **kwargs):
+            run.last = ("partial answer", [])
+            run.last_finish_reason = "length"
+            yield "token", "partial answer"
+
+        run = SimpleNamespace(
+            id=42, msgs=[], steps=0, done=False, pending=[], allowed=[],
+            status="running", save=lambda: None, thinking_enabled=False,
+        )
+        with mock.patch.object(agent, "_model_round", side_effect=fake_model_round):
+            events = list(agent.drive(run, "test-model"))
+
+        tokens = "".join(value for kind, value in events if kind == "token")
+        self.assertIn("Response may be incomplete", tokens)
+        self.assertEqual(sum(kind == "token" and value == "partial answer" for kind, value in events), 3)
