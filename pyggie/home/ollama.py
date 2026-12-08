@@ -70,7 +70,9 @@ def _check(resp):
 # context size (M tokens), try increasing it". open_chat() catches exactly that,
 # raises num_ctx just enough, tells the user, and retries. See CONTEXT_AUTO_RESIZE.md.
 NUM_CTX_STEP = 4096                                           # num_ctx is rounded up to a multiple of this
+DEFAULT_NUM_CTX = max(1, int(os.environ.get("CLANKR_DEFAULT_NUM_CTX", 4096)))
 MAX_NUM_CTX = int(os.environ.get("CLANKR_MAX_NUM_CTX", 32768))  # hard ceiling (VRAM!), also capped by the model's own limit
+CONTEXT_SAFETY_TOKENS = max(0, int(os.environ.get("CLANKR_CONTEXT_SAFETY_TOKENS", 512)))
 MAX_CTX_RETRIES = 3
 CTX_ERROR_RE = re.compile(
     r"request \((\d+) tokens?\) exceeds the available context size \((\d+) tokens?\)", re.I)
@@ -102,6 +104,35 @@ def get_max_ctx(name):
     return _max_ctx_cache[name]
 
 
+def plan_prompt_context(model, system_messages, history_messages, tools=None,
+                        num_predict=4096):
+    """Choose a bounded Ollama context window and calculate its history allowance.
+
+    The selected window grows only when the estimated prompt needs it, up to both
+    CLANKR_MAX_NUM_CTX and the model's trained context length. The per-process
+    override is monotonic so successive turns do not repeatedly reload a model at
+    smaller context sizes.
+    """
+    model_limit = min(MAX_NUM_CTX, get_max_ctx(model) or MAX_NUM_CTX)
+    current = min(model_limit, max(DEFAULT_NUM_CTX, _ctx_overrides.get(model, 0)))
+    history_tokens = min(context.estimate_tokens(history_messages),
+                         context.DEFAULT_HISTORY_TOKENS)
+    system_tokens = context.estimate_tokens(system_messages) if system_messages else 0
+    tool_tokens = (context.estimate_tokens([{
+        "role": "system",
+        "content": json.dumps(tools, ensure_ascii=False, separators=(",", ":"))
+    }]) if tools else 0)
+    required = (system_tokens + tool_tokens + history_tokens
+                + max(0, int(num_predict)) + CONTEXT_SAFETY_TOKENS)
+    wanted = max(current, math.ceil(required / NUM_CTX_STEP) * NUM_CTX_STEP)
+    selected = min(model_limit, wanted)
+    _ctx_overrides[model] = max(_ctx_overrides.get(model, 0), selected)
+    return context.calculate_history_budget(
+        selected, system_messages, tools=tools, output_tokens=num_predict,
+        safety_tokens=CONTEXT_SAFETY_TOKENS
+    ) | {"num_ctx": selected, "model_context_limit": model_limit}
+
+
 def next_num_ctx(model, prompt_tokens, current, num_predict=0):
     """Smallest num_ctx (multiple of NUM_CTX_STEP) holding the prompt plus the reply budget, capped."""
     cap = MAX_NUM_CTX
@@ -129,7 +160,7 @@ def open_chat(payload, **kwargs):
     model = payload["model"]
     options = payload.setdefault("options", {})
     if model in _ctx_overrides:
-        options["num_ctx"] = _ctx_overrides[model]
+        options["num_ctx"] = max(options.get("num_ctx", 0), _ctx_overrides[model])
     for attempt in range(MAX_CTX_RETRIES + 1):
         resp = requests.post(f"{OLLAMA_BASE}/api/chat", json=payload, stream=True, **kwargs)
         if resp.ok:
@@ -442,7 +473,7 @@ def run_tool(name, args):
 
 
 def chat_stream(model, messages, chat_id=None, thinking=True):
-    """Stream a chat answer, recovering from Ollama generation-limit stops.
+    """Stream a chat answer, budgeting history against the active model context.
 
     Continuations are text-only and bounded: tool rounds remain governed by
     MAX_ROUNDS, while a truncated final answer gets at most two extra calls.
@@ -450,28 +481,43 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
     caps = get_caps(model)
     system = SYSTEM_PROMPT + (plots.PLOT_PROMPT if "tools" in caps else "") + \
         f"\nToday's date: {datetime.date.today():%A %d %B %Y}."
-    pressure = context.context_pressure(messages)
-    if pressure["suggest_new_chat"]:
-        yield "status", ("This conversation is very long. Its full history is saved, but "
-                         "starting a new chat with a handoff summary may improve reliability.")
-    msgs = [{"role": "system", "content": system}] + context.compact_messages(messages)
+    system_messages = [{"role": "system", "content": system}]
+    msgs = [dict(message) for message in messages]
     if not is_loaded(model):
         yield "status", load_notice(model)
 
     continuation_count = 0
     disable_thinking = not thinking
     round_no = 0
+    context_notice_sent = False
     while round_no < MAX_ROUNDS:
-        payload = {"model": model, "messages": msgs, "stream": True,
-                   "options": {"temperature": 0.2, "num_predict": 4096}}
-        if "thinking" in caps:
-            payload["think"] = not disable_thinking
         # Continuation calls never get tools: they should finish the current
         # answer, not restart research or perform additional side effects.
-        if "tools" in caps and round_no < MAX_ROUNDS - 1 and continuation_count == 0:
-            payload["tools"] = TOOLS + plots.TOOLS
+        tools = (TOOLS + plots.TOOLS
+                 if "tools" in caps and round_no < MAX_ROUNDS - 1
+                 and continuation_count == 0 else [])
+        plan = plan_prompt_context(model, system_messages, msgs, tools, num_predict=4096)
+        pressure = context.context_pressure(
+            msgs, budget_tokens=plan["history_budget_tokens"])
+        if pressure["suggest_new_chat"] and not context_notice_sent:
+            context_notice_sent = True
+            yield "status", ("This conversation is very long. Its full history is saved, but "
+                             "starting a new chat with a handoff summary may improve reliability.")
+        compacted = context.compact_messages(
+            msgs, budget_tokens=plan["history_budget_tokens"])
+        payload = {
+            "model": model,
+            "messages": system_messages + compacted,
+            "stream": True,
+            "options": {"temperature": 0.2, "num_predict": 4096,
+                        "num_ctx": plan["num_ctx"]},
+        }
+        if "thinking" in caps:
+            payload["think"] = not disable_thinking
+        if tools:
+            payload["tools"] = tools
 
-        resp = yield from open_chat(payload)        # yields a status event if num_ctx had to grow
+        resp = yield from open_chat(payload)        # yields a status event if Ollama must resize further
         content, tool_calls = [], []
         finish_reason = None
         saw_done = False
@@ -540,14 +586,10 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
         # identifies generation-limit stops; do not infer truncation from text.
         if (text.strip() and finish_reason in ("length", "max_tokens")
                 and continuation_count < 2):
-            # Add the partial assistant message only when a continuation is
-            # needed. Completed answers are returned to the caller, not fed
-            # back into the request transcript; this preserves the chat API's
-            # established message ordering and tool-result contract.
             msgs.append({"role": "assistant", "content": text})
             continuation_count += 1
             msgs.append({"role": "user", "content":
-                "Your previous answer was cut off by the generation limit. Continue from the exact point where it stopped. "
+                "Your previous answer was cut off by the generation limit and it continues below. "
                 "Do not repeat or summarize text already written; finish the answer naturally. Do not call tools."})
             # Keep round_no unchanged: continuations are bounded separately
             # and must not consume the tool/research round budget.
