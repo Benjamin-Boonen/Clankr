@@ -555,3 +555,51 @@ class AgentThinkingPrivacyTests(SimpleTestCase):
         self.assertFalse(any(kind == "thinking" for kind, _ in events))
         self.assertIn(("token", "Here is the continuation."), events)
         self.assertTrue(self_payload[0]["think"])
+
+class IncompleteOllamaStreamTests(SimpleTestCase):
+    class Response:
+        ok = True
+
+        def __init__(self, chunks):
+            self.chunks = chunks
+
+        def iter_lines(self):
+            return (json.dumps(chunk).encode() for chunk in self.chunks)
+
+        def close(self):
+            pass
+
+    def test_plain_chat_reports_stream_without_done_chunk(self):
+        response = self.Response([
+            {"message": {"content": "A partial answer."}, "done": False},
+        ])
+        with mock.patch.object(ollama, "get_caps", return_value=("completion",)), \
+             mock.patch.object(ollama, "is_loaded", return_value=True), \
+             mock.patch.object(ollama.requests, "post", return_value=response):
+            events = list(ollama.chat_stream(
+                "test-model", [{"role": "user", "content": "Explain this."}]
+            ))
+
+        self.assertIn(("token", "A partial answer."), events)
+        self.assertTrue(any(kind == "error" and "before Ollama confirmed" in value
+                            for kind, value in events))
+
+    def test_agent_reports_stream_without_done_chunk(self):
+        response = self.Response([
+            {"message": {"content": "A partial agent answer."}, "done": False},
+        ])
+
+        def fake_open_chat(payload, **kwargs):
+            if False:
+                yield None
+            return response
+
+        run = SimpleNamespace(msgs=[{"role": "user", "content": "Explain this."}])
+        with mock.patch.object(ollama, "get_caps", return_value=("completion",)), \
+             mock.patch.object(ollama, "is_loaded", return_value=True), \
+             mock.patch.object(ollama, "open_chat", side_effect=fake_open_chat):
+            events = list(agent._model_round("test-model", run))
+
+        self.assertIn(("token", "A partial agent answer."), events)
+        self.assertEqual(run.last_finish_reason, "stream_incomplete")
+
