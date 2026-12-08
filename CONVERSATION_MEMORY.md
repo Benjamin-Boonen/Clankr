@@ -30,8 +30,10 @@ image payloads when over budget. Message roles, ordering, tool names, and tool-c
 are retained where possible. The database transcript is never truncated.
 
 The history allowance is calculated for each request from the active model context window.
-System instructions, enabled tool schemas, the requested output reserve, and an estimation
-safety margin are deducted before history is compacted. The selected Ollama num_ctx starts
+System instructions, enabled tool schemas, an adaptive output reserve, and an estimation
+safety margin are deducted before history is compacted. The output reserve is capped by
+the requested generation limit and scales to 25% of the selected context window (minimum
+512 tokens) on smaller windows; the same value is sent as num_predict. The selected Ollama num_ctx starts
 at the configured default and grows in 4096-token steps only as the prompt requires it. The
 per-process context override is monotonic to avoid repeatedly reloading a model at smaller
 context sizes. The trained model limit and CLANKR_MAX_NUM_CTX are both respected.
