@@ -35,6 +35,8 @@ def recording_post(responses):
 class CtxResizeTests(SimpleTestCase):
     def setUp(self):
         ollama._ctx_overrides.clear()
+        ollama._max_ctx_cache.clear()
+        self.addCleanup(ollama._max_ctx_cache.clear)
         self.patches = [mock.patch.object(ollama, "get_caps", return_value=("completion",)),
                         mock.patch.object(ollama, "is_loaded", return_value=True),
                         mock.patch.object(ollama, "get_max_ctx", return_value=262144)]
