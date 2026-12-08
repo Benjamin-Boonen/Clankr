@@ -320,6 +320,7 @@ def _model_round(model, run, allow_tools=True, allow_thinking=True):
     try:
         text, calls = [], []
         finish_reason = None
+        saw_done = False
         for line in resp.iter_lines():
             if not line: continue
             c = json.loads(line); m = c.get("message", {})
@@ -332,10 +333,16 @@ def _model_round(model, run, allow_tools=True, allow_thinking=True):
             for name, frag in ollama.merge_tool_calls(calls, m.get("tool_calls")):
                 yield "tool_arg", {"name": name or "", "delta": frag}
             if c.get("done"):
+                saw_done = True
                 finish_reason = c.get("done_reason")
                 break
         for call in calls:
             call["function"]["arguments"] = ollama.parse_args(call["function"].get("arguments"))
+        if not saw_done:
+            finish_reason = "stream_incomplete"
+            ollama.logger.warning("Agent Ollama stream ended without done chunk: model=%s", model)
+        else:
+            ollama.logger.info("Agent Ollama generation finished: model=%s reason=%s", model, finish_reason)
         run.last_finish_reason = finish_reason
         run.last = ("".join(text), calls)
     finally:
@@ -436,6 +443,14 @@ def drive(run, model):
             if not more.strip() or getattr(run, "last_finish_reason", None) not in ("length", "max_tokens"):
                 break
         if not calls:
+            if (not getattr(run, "last_finish_reason", None) == "stream_incomplete"
+                    and getattr(run, "last_finish_reason", None) in ("length", "max_tokens")
+                    and continuation_count >= 2):
+                yield "error", ("The response reached the model's generation limit and could not be fully continued. "
+                                "The text above may be incomplete.")
+            if getattr(run, "last_finish_reason", None) == "stream_incomplete":
+                yield "error", ("The model connection ended before Ollama confirmed that the response was complete. "
+                                "The text above may be incomplete; please retry.")
             if not text.strip():
                 # Some local reasoning models emit only hidden thinking, then stop.
                 # Give them one tool-free chance to answer or ask for clarification.
