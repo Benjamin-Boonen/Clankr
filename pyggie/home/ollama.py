@@ -578,7 +578,7 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
                 continuation_count, model,
             )
             yield "token", (
-                "\\n\\n> **Response may be incomplete:** the model reached its context/generation "
+                "\n\n> **Response may be incomplete:** the model reached its context/generation "
                 "limit after the automatic continuation attempts. Try a shorter prompt or a new chat."
             )
         return
