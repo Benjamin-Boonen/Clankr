@@ -297,10 +297,10 @@ def _research_limit_reached(run, name):
     return len(prior_results) >= limits[name]
 
 
-def _compact_messages(messages):
+def _compact_messages(messages, budget_tokens=None):
     """Compatibility wrapper around the shared prompt-history compactor."""
-    return context.compact_messages(messages, budget_chars=CONTEXT_CHARS,
-                                    recent=RECENT_MESSAGES)
+    return context.compact_messages(messages, recent=RECENT_MESSAGES,
+                                    budget_tokens=budget_tokens)
 
 
 # Preamble for run_python when no OS sandbox (bwrap) is available: Python-level
@@ -410,6 +410,7 @@ def _model_round(model, run, allow_tools=True, allow_thinking=True):
     system = (ollama.SYSTEM_PROMPT.split("You have two tools")[0] + AGENT_PROMPT +
               f"\nToday's date: {datetime.date.today():%A %d %B %Y}." +
               _working_state_prompt(run))
+    system_messages = [{"role": "system", "content": system}]
     # Persistence metadata is stored in AgentRun.msgs but is not an Ollama chat role.
     transcript = [m for m in run.msgs if not m.get(STATE_MARKER)]
     try:
@@ -423,30 +424,45 @@ def _model_round(model, run, allow_tools=True, allow_thinking=True):
     if memory_changed:
         yield "status", "Updated compact Agent Mode memory; the full run transcript remains saved."
     prompt_transcript = _agent_prompt_transcript(transcript, summary, summarized_count)
-    pressure = context.context_pressure(prompt_transcript)
+    tools = TOOLS if allow_tools and "tools" in caps else []
+    plan = ollama.plan_prompt_context(
+        model, system_messages, prompt_transcript, tools, num_predict=4096)
+    pressure = context.context_pressure(
+        prompt_transcript, budget_tokens=plan["history_budget_tokens"])
     if pressure["suggest_new_chat"] and not getattr(run, "context_notice_sent", False):
         run.context_notice_sent = True
         yield "status", ("This conversation is very long. Its full history is saved, but "
                          "starting a new chat with a handoff summary may improve reliability.")
-    payload = {"model": model, "stream": True,
-               "options": {"temperature": 0.2, "num_predict": 4096},
-               "messages": [{"role": "system", "content": system}] + _compact_messages(prompt_transcript)}
-    if "thinking" in caps: payload["think"] = allow_thinking
-    if allow_tools and "tools" in caps: payload["tools"] = TOOLS
-    resp = yield from ollama.open_chat(payload, timeout=(15, 180))   # grows num_ctx on "exceeds context" errors
+    payload = {
+        "model": model,
+        "stream": True,
+        "options": {"temperature": 0.2, "num_predict": 4096,
+                    "num_ctx": plan["num_ctx"]},
+        "messages": system_messages + _compact_messages(
+            prompt_transcript, budget_tokens=plan["history_budget_tokens"]),
+    }
+    if "thinking" in caps:
+        payload["think"] = allow_thinking
+    if tools:
+        payload["tools"] = tools
+    resp = yield from ollama.open_chat(payload, timeout=(15, 180))
     try:
         text, calls = [], []
         finish_reason = None
         saw_done = False
         for line in resp.iter_lines():
-            if not line: continue
-            c = json.loads(line); m = c.get("message", {})
-            # Ollama's `thinking` field is private model reasoning, not answer text.
+            if not line:
+                continue
+            c = json.loads(line)
+            m = c.get("message", {})
+            # Ollama's thinking field is private model reasoning, not answer text.
             # Never stream it to the browser: small models often expose raw planning,
             # self-talk and continuation instructions here. The Thinking toggle still
             # controls whether Ollama performs reasoning; the UI shows activity status
             # and tool progress without displaying the private trace.
-            if t := m.get("content"): text.append(t); yield "token", t
+            if t := m.get("content"):
+                text.append(t)
+                yield "token", t
             for name, frag in ollama.merge_tool_calls(calls, m.get("tool_calls")):
                 yield "tool_arg", {"name": name or "", "delta": frag}
             if c.get("done"):
