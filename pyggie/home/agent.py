@@ -436,7 +436,8 @@ def _model_round(model, run, allow_tools=True, allow_thinking=True):
     payload = {
         "model": model,
         "stream": True,
-        "options": {"temperature": 0.2, "num_predict": 4096,
+        "options": {"temperature": 0.2,
+                    "num_predict": plan["output_reserve_tokens"],
                     "num_ctx": plan["num_ctx"]},
         "messages": system_messages + _compact_messages(
             prompt_transcript, budget_tokens=plan["history_budget_tokens"]),
