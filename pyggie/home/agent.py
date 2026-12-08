@@ -106,6 +106,8 @@ def _working_state(run):
     state.setdefault("findings", [])
     state.setdefault("next_step", "")
     state.setdefault("tool_ledger", [])
+    state.setdefault("transcript_summary", "")
+    state.setdefault("summarized_count", 0)
     if not state["objective"]:
         first_user = next((m.get("content", "") for m in run.msgs
                            if m.get("role") == "user" and not m.get(STATE_MARKER)), "")
