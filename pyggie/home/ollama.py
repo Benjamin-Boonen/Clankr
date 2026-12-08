@@ -474,6 +474,7 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
         resp = yield from open_chat(payload)        # yields a status event if num_ctx had to grow
         content, tool_calls = [], []
         finish_reason = None
+        saw_done = False
         try:
             for line in resp.iter_lines():
                 if not line:
@@ -488,10 +489,19 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
                 for name, frag in merge_tool_calls(tool_calls, m.get("tool_calls")):
                     yield "tool_arg", {"name": name, "delta": frag}
                 if chunk.get("done"):
+                    saw_done = True
                     finish_reason = chunk.get("done_reason")
                     break
         finally:
             resp.close()      # stopping early must drop the connection to Ollama
+
+        if not saw_done:
+            logger.warning("Ollama stream ended without a done chunk: model=%s round=%d", model, round_no + 1)
+            yield "error", ("The model connection ended before Ollama confirmed that the response was complete. "
+                            "The text above may be incomplete; please retry.")
+            return
+        logger.info("Ollama generation finished: model=%s reason=%s continuation=%d",
+                    model, finish_reason, continuation_count)
 
         text = "".join(content)
         if tool_calls:
@@ -542,4 +552,9 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
             # Keep round_no unchanged: continuations are bounded separately
             # and must not consume the tool/research round budget.
             continue
+        if finish_reason in ("length", "max_tokens"):
+            logger.warning("Ollama answer remains truncated after %d continuations: model=%s",
+                           continuation_count, model)
+            yield "error", ("The response reached the model's generation limit and could not be fully continued. "
+                            "The text above may be incomplete.")
         return
