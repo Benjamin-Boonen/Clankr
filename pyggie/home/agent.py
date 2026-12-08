@@ -442,7 +442,7 @@ def drive(run, model):
         if (not calls and getattr(run, "last_finish_reason", None) in ("length", "max_tokens")
                 and continuation_count >= 2):
             warning = (
-                "\\n\\n> **Response may be incomplete:** the model reached its context/generation "
+                "\n\n> **Response may be incomplete:** the model reached its context/generation "
                 "limit after the automatic continuation attempts. Try a shorter prompt or a new chat."
             )
             yield "token", warning
