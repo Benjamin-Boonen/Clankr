@@ -162,8 +162,10 @@ def _working_state_prompt(run):
 
 
 
-def _agent_memory_boundary(transcript, recent=RECENT_MESSAGES):
+def _agent_memory_boundary(transcript, recent=None):
     """Choose a prefix to summarize without splitting an assistant tool call from its results."""
+    if recent is None:
+        recent = RECENT_MESSAGES
     boundary = max(0, len(transcript) - recent)
     # If the first retained message is a tool result, include the rest of that
     # tool-result group in the summarized prefix as well.
