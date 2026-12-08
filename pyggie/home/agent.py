@@ -188,19 +188,31 @@ def _agent_memory_payload(message):
             content += f"\n[Tool call: {name} {json.dumps(args, ensure_ascii=False)}]"
     elif role == "tool":
         content = f"[Tool result from {message.get('tool_name', 'unknown')}]\n{content}"
-    return {"role": role, "content": content[:6000]}
+    return {"role": role, "content": content[:3000]}
 
 
-def _agent_memory_batches(indexed_payloads):
-    """Yield indexed summarizer batches bounded by the shared memory batch size."""
+def _agent_memory_batches(indexed_payloads, transcript):
+    """Yield bounded batches without splitting assistant tool calls from their results."""
+    groups, cursor = [], 0
+    while cursor < len(indexed_payloads):
+        group = [indexed_payloads[cursor]]
+        source = transcript[group[0][0]]
+        cursor += 1
+        if source.get("role") == "assistant" and source.get("tool_calls"):
+            while (cursor < len(indexed_payloads)
+                   and transcript[indexed_payloads[cursor][0]].get("role") == "tool"):
+                group.append(indexed_payloads[cursor])
+                cursor += 1
+        groups.append(group)
+
     batch, size = [], 0
-    for index, payload in indexed_payloads:
-        item_size = len(payload["content"])
-        if batch and size + item_size > context.BATCH_CHARS:
+    for group in groups:
+        group_size = sum(len(payload["content"]) for _, payload in group)
+        if batch and size + group_size > context.BATCH_CHARS:
             yield batch
             batch, size = [], 0
-        batch.append((index, payload))
-        size += item_size
+        batch.extend(group)
+        size += group_size
     if batch:
         yield batch
 
@@ -228,7 +240,7 @@ def _refresh_agent_memory(run, transcript, model):
         return summary, summarized_count, False
 
     changed = False
-    for batch in _agent_memory_batches(indexed):
+    for batch in _agent_memory_batches(indexed, transcript):
         updated = ollama.summarize_history(model, summary, [payload for _, payload in batch])
         if not isinstance(updated, str) or len(updated.strip()) < 40:
             break
