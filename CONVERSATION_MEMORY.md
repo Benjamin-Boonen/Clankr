@@ -78,7 +78,6 @@ substitute for compaction.
 
 ## Current limitations
 
-- Token counting is heuristic; model-specific tokenizers are not queried.
 - Semantic summarization costs one extra local model request when a new batch becomes eligible,
   in both normal chat and Agent Mode.
 - Historical retrieval is not yet implemented. Older detail is available through the durable
