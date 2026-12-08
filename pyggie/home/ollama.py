@@ -77,7 +77,7 @@ MAX_CTX_RETRIES = 3
 CTX_ERROR_RE = re.compile(
     r"request \((\d+) tokens?\) exceeds the available context size \((\d+) tokens?\)", re.I)
 _ctx_overrides = {}     # model -> num_ctx learned this process; reused so later requests don't fail+reload again
-_max_ctx_cache = {}     # model -> the model's trained context length (None = unknown); failures are not cached
+_max_ctx_cache = {}     # model -> trained context length (None = metadata unavailable)
 
 
 class ContextTooLarge(RuntimeError):
