@@ -125,13 +125,25 @@ def plan_prompt_context(model, system_messages, history_messages, tools=None,
         "role": "system",
         "content": json.dumps(tools, ensure_ascii=False, separators=(",", ":"))
     }]) if tools else 0)
-    required = (system_tokens + tool_tokens + history_tokens
-                + max(0, int(num_predict)) + CONTEXT_SAFETY_TOKENS)
-    wanted = max(current, math.ceil(required / NUM_CTX_STEP) * NUM_CTX_STEP)
-    selected = min(model_limit, wanted)
+    requested_output = max(0, int(num_predict))
+    selected = current
+    # Keep a meaningful output allowance on small context models while allowing
+    # larger windows to spend up to the caller's requested generation cap.
+    for _ in range(4):
+        output_reserve = (min(requested_output, max(512, int(selected * 0.25)))
+                          if requested_output else 0)
+        required = (system_tokens + tool_tokens + history_tokens
+                    + output_reserve + CONTEXT_SAFETY_TOKENS)
+        wanted = max(current, math.ceil(required / NUM_CTX_STEP) * NUM_CTX_STEP)
+        updated = min(model_limit, wanted)
+        if updated == selected:
+            break
+        selected = updated
+    output_reserve = (min(requested_output, max(512, int(selected * 0.25)))
+                      if requested_output else 0)
     _ctx_overrides[model] = selected
     return context.calculate_history_budget(
-        selected, system_messages, tools=tools, output_tokens=num_predict,
+        selected, system_messages, tools=tools, output_tokens=output_reserve,
         safety_tokens=CONTEXT_SAFETY_TOKENS
     ) | {"num_ctx": selected, "model_context_limit": model_limit}
 
@@ -517,7 +529,8 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
             "model": model,
             "messages": system_messages + compacted,
             "stream": True,
-            "options": {"temperature": 0.2, "num_predict": 4096,
+            "options": {"temperature": 0.2,
+                        "num_predict": plan["output_reserve_tokens"],
                         "num_ctx": plan["num_ctx"]},
         }
         if "thinking" in caps:
