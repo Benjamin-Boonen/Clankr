@@ -46,6 +46,13 @@ separate safety net; do not treat it as a substitute for compaction.
 - `home/agent.py`: consumes the same compacted prompt history; agent working-state metadata
   remains separate and authoritative for tool continuity.
 
+- Agent Mode also maintains an incremental in-run semantic checkpoint inside its existing
+  `AgentRun.msgs` working-state record. It summarizes older user/assistant/tool exchanges in
+  bounded batches, keeps the newest message tail intact, and leaves the full run transcript
+  untouched for auditability and tool-result reuse. Assistant tool-call messages are summarized
+  in the same batch as their corresponding tool results, so prompt compaction never leaves an
+  orphaned half-exchange at the summary boundary.
+
 ## Rules for future contributors
 
 1. Never delete or rewrite original user/assistant transcript rows as part of compression.
@@ -61,8 +68,12 @@ separate safety net; do not treat it as a substitute for compaction.
 ## Current limitations
 
 - Token counting is heuristic; model-specific tokenizers are not queried.
-- Semantic summarization costs one extra local model request when a new batch becomes eligible.
+- Semantic summarization costs one extra local model request when a new batch becomes eligible,
+  in both normal chat and Agent Mode.
 - Historical retrieval is not yet implemented. Older detail is available through the durable
   transcript but is not automatically searched after checkpointing.
+- The configured history budget is still a fixed estimate rather than a value derived from the
+  selected model's active `num_ctx`, system prompt, tool schemas, and output reserve. Ollama's
+  context auto-resize remains the fallback; a model-aware prompt-budget pass is a separate follow-up.
 - The current compactor preserves tool-call metadata but cannot guarantee an exact budget when
   unusually large non-text metadata alone exceeds the configured budget.
