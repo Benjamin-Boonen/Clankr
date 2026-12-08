@@ -40,6 +40,36 @@ def estimate_tokens(messages):
     return max(1, int(_size(messages) / 3.5))
 
 
+def calculate_history_budget(context_window, system_messages, tools=None,
+                             output_tokens=4096, safety_tokens=512,
+                             history_limit=None):
+    """Calculate the history allowance after reserving the rest of the prompt.
+
+    System instructions and tool schemas are counted separately from conversation
+    history. Output and safety reserves are deducted from the active context window;
+    the configured history limit remains an upper bound, not a target.
+    """
+    system_tokens = estimate_tokens(system_messages) if system_messages else 0
+    tool_tokens = (estimate_tokens([{
+        "role": "system",
+        "content": json.dumps(tools, ensure_ascii=False, separators=(",", ":"))
+    }]) if tools else 0)
+    output_tokens = max(0, int(output_tokens))
+    safety_tokens = max(0, int(safety_tokens))
+    history_limit = DEFAULT_HISTORY_TOKENS if history_limit is None else max(1, int(history_limit))
+    available = max(1, int(context_window) - system_tokens - tool_tokens
+                    - output_tokens - safety_tokens)
+    history_budget = min(history_limit, available)
+    return {
+        "history_budget_tokens": history_budget,
+        "system_tokens": system_tokens,
+        "tool_tokens": tool_tokens,
+        "output_reserve_tokens": output_tokens,
+        "safety_reserve_tokens": safety_tokens,
+        "context_window": int(context_window),
+    }
+
+
 def context_pressure(messages, budget_chars=None, budget_tokens=None):
     """Return pressure metadata; budget_chars remains accepted for older callers."""
     budget = budget_tokens or (max(1, budget_chars // 4) if budget_chars else DEFAULT_HISTORY_TOKENS)
