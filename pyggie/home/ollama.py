@@ -552,7 +552,7 @@ def chat_stream(model, messages, chat_id=None, thinking=True):
             # Keep round_no unchanged: continuations are bounded separately
             # and must not consume the tool/research round budget.
             continue
-        if text.strip() and finish_reason in ("length", "max_tokens"):
+        if finish_reason in ("length", "max_tokens"):
             logger.warning("Ollama answer remains truncated after %d continuations: model=%s",
                            continuation_count, model)
             yield "error", ("The response reached the model's generation limit and could not be fully continued. "
