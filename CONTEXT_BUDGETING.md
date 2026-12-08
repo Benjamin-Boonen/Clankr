@@ -10,7 +10,8 @@ context.calculate_history_budget() to reserve:
 
 1. The serialized system instructions, including Agent Mode working state.
 2. Tool schemas enabled for this request.
-3. The requested output budget (num_predict).
+3. An adaptive output reserve: up to the requested num_predict cap, or 25% of
+   the selected context window (minimum 512 tokens) on smaller windows.
 4. A safety margin for the approximate character-to-token estimate.
 
 The remaining tokens are the history allowance, capped by CLANKR_HISTORY_TOKENS.
@@ -35,8 +36,10 @@ existing context-error retry/resize behaviour.
 | CLANKR_MAX_NUM_CTX | 32768 | Maximum context Clankr may request, also capped by model metadata |
 | CLANKR_CONTEXT_SAFETY_TOKENS | 512 | Reserve for token-estimation error |
 
-The planner uses an approximate JSON character count divided by 3.5, not a model-specific
-tokenizer. It is intentionally conservative and should be validated against the actual
+The planner scales the output reserve with the selected context window and passes that
+same reserve as num_predict, so small-context models do not lose their entire history
+allowance to an unnecessarily large output cap. It uses an approximate JSON character
+count divided by 3.5, not a model-specific tokenizer. It is intentionally conservative and should be validated against the actual
 models and hardware used by each deployment. A small trained context limit can leave
 very little history after output and safety reservations; Clankr does not silently exceed
 the model's advertised limit.
