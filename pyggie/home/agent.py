@@ -194,7 +194,7 @@ def _agent_memory_payload(message):
 
 
 def _agent_memory_batches(indexed_payloads, transcript):
-    """Yield bounded batches without splitting assistant tool calls from their results."""
+    """Yield target-sized batches; a complete tool-call/result group may exceed the target."""
     groups, cursor = [], 0
     while cursor < len(indexed_payloads):
         group = [indexed_payloads[cursor]]
