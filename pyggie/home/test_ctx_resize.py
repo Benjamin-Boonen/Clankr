@@ -64,7 +64,7 @@ class CtxResizeTests(SimpleTestCase):
             events = list(ollama.chat_stream("m", [{"role": "user", "content": "q"}]))
         self.assertEqual([k for k, _ in events], ["status", "token"])
         self.assertIn("4,525", events[0][1]); self.assertIn("12,288", events[0][1])
-        self.assertNotIn("num_ctx", sent[0]["options"])
+        self.assertEqual(sent[0]["options"]["num_ctx"], 8192)  # planner allocates the estimated prompt window
         self.assertEqual(sent[1]["options"]["num_ctx"], 12288)
 
     def test_learned_size_is_reused_without_another_failure(self):
