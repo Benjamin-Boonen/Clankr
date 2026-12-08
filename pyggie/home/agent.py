@@ -189,7 +189,7 @@ def _agent_memory_payload(message):
                 }
             content += f"\n[Tool call: {name} {json.dumps(args, ensure_ascii=False)}]"
     elif role == "tool":
-        content = f"[Tool result from {message.get('tool_name', 'unknown')}]\n{content}"
+        content = f"[Tool result from {message.get('tool_name', 'unknown')}]\n{content[:1200]}"
     return {"role": role, "content": content[:3000]}
 
 
