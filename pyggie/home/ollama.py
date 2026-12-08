@@ -113,7 +113,10 @@ def plan_prompt_context(model, system_messages, history_messages, tools=None,
     override is monotonic so successive turns do not repeatedly reload a model at
     smaller context sizes.
     """
-    model_limit = min(MAX_NUM_CTX, get_max_ctx(model) or MAX_NUM_CTX)
+    # get_caps() reads /api/show once per model and caches its trained context
+    # length alongside capabilities. Do not issue a second metadata request here.
+    model_max = _max_ctx_cache.get(model)
+    model_limit = min(MAX_NUM_CTX, model_max or MAX_NUM_CTX)
     current = min(model_limit, max(DEFAULT_NUM_CTX, _ctx_overrides.get(model, 0)))
     history_tokens = min(context.estimate_tokens(history_messages),
                          context.DEFAULT_HISTORY_TOKENS)
@@ -126,7 +129,7 @@ def plan_prompt_context(model, system_messages, history_messages, tools=None,
                 + max(0, int(num_predict)) + CONTEXT_SAFETY_TOKENS)
     wanted = max(current, math.ceil(required / NUM_CTX_STEP) * NUM_CTX_STEP)
     selected = min(model_limit, wanted)
-    _ctx_overrides[model] = max(_ctx_overrides.get(model, 0), selected)
+    _ctx_overrides[model] = selected
     return context.calculate_history_budget(
         selected, system_messages, tools=tools, output_tokens=num_predict,
         safety_tokens=CONTEXT_SAFETY_TOKENS
@@ -181,10 +184,15 @@ def open_chat(payload, **kwargs):
 
 @lru_cache(maxsize=None)
 def get_caps(name):
-    """Capabilities of a model, e.g. ['completion', 'tools', 'thinking']."""
+    """Capabilities and trained context length from one /api/show request."""
     r = requests.post(f"{OLLAMA_BASE}/api/show", json={"model": name})
     _check(r)
-    return tuple(r.json().get("capabilities", []))
+    data = r.json()
+    info = data.get("model_info", {})
+    vals = [v for k, v in info.items()
+            if k.endswith(".context_length") and isinstance(v, int)]
+    _max_ctx_cache[name] = max(vals) if vals else None
+    return tuple(data.get("capabilities", []))
 
 
 VISION_PROMPT = (
