@@ -36,9 +36,9 @@ class AgentTranscriptMemoryTests(SimpleTestCase):
         summarize.assert_called_once()
         prompt = agent._agent_prompt_transcript(transcript, summary, count)
         self.assertEqual(prompt[-1], transcript[-1])
-        self.assertEqual(prompt[-2], transcript[-2])
-        self.assertEqual(prompt[-3]["role"], "system")
-        self.assertTrue(prompt[-3]["content"].startswith(context.MEMORY_MARKER))
+        self.assertEqual(len(prompt), 2)
+        self.assertEqual(prompt[0]["role"], "system")
+        self.assertTrue(prompt[0]["content"].startswith(context.MEMORY_MARKER))
         # The persisted run transcript remains complete and untouched.
         self.assertEqual([m for m in run.msgs if not m.get(agent.STATE_MARKER)], transcript)
 
