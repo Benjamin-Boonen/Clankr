@@ -51,8 +51,7 @@ class ModelContextPlannerTests(SimpleTestCase):
         self.addCleanup(self.max_context.stop)
 
     def test_planner_grows_context_to_fit_history_and_output_reserve(self):
-        with mock.patch.object(ollama, "get_max_ctx", return_value=16384), \
-             mock.patch.object(ollama, "DEFAULT_NUM_CTX", 4096), \
+        with mock.patch.object(ollama, "DEFAULT_NUM_CTX", 4096), \
              mock.patch.object(ollama, "MAX_NUM_CTX", 32768), \
              mock.patch.object(ollama, "NUM_CTX_STEP", 4096), \
              mock.patch.object(ollama, "CONTEXT_SAFETY_TOKENS", 256):
@@ -67,8 +66,7 @@ class ModelContextPlannerTests(SimpleTestCase):
         self.assertEqual(ollama._ctx_overrides["test-model"], plan["num_ctx"])
 
     def test_model_limit_caps_context_and_history_budget(self):
-        with mock.patch.object(ollama, "get_max_ctx", return_value=4096), \
-             mock.patch.object(ollama, "DEFAULT_NUM_CTX", 4096), \
+        with mock.patch.object(ollama, "DEFAULT_NUM_CTX", 4096), \
              mock.patch.object(ollama, "MAX_NUM_CTX", 32768), \
              mock.patch.object(ollama, "NUM_CTX_STEP", 4096), \
              mock.patch.object(ollama, "CONTEXT_SAFETY_TOKENS", 512):
@@ -80,11 +78,11 @@ class ModelContextPlannerTests(SimpleTestCase):
         self.assertEqual(plan["num_ctx"], 4096)
         self.assertEqual(plan["model_context_limit"], 4096)
         self.assertGreaterEqual(plan["history_budget_tokens"], 1)
+        self.assertEqual(plan["output_reserve_tokens"], 1024)
 
     def test_existing_context_override_is_never_reduced(self):
         ollama._ctx_overrides["test-model"] = 12288
-        with mock.patch.object(ollama, "get_max_ctx", return_value=32768), \
-             mock.patch.object(ollama, "DEFAULT_NUM_CTX", 4096), \
+        with mock.patch.object(ollama, "DEFAULT_NUM_CTX", 4096), \
              mock.patch.object(ollama, "MAX_NUM_CTX", 32768), \
              mock.patch.object(ollama, "NUM_CTX_STEP", 4096):
             plan = ollama.plan_prompt_context(
