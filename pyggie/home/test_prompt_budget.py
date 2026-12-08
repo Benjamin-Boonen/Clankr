@@ -46,6 +46,9 @@ class ModelContextPlannerTests(SimpleTestCase):
         self.overrides = mock.patch.dict(ollama._ctx_overrides, {}, clear=True)
         self.overrides.start()
         self.addCleanup(self.overrides.stop)
+        self.max_context = mock.patch.dict(ollama._max_ctx_cache, {}, clear=True)
+        self.max_context.start()
+        self.addCleanup(self.max_context.stop)
 
     def test_planner_grows_context_to_fit_history_and_output_reserve(self):
         with mock.patch.object(ollama, "get_max_ctx", return_value=16384), \
@@ -53,6 +56,7 @@ class ModelContextPlannerTests(SimpleTestCase):
              mock.patch.object(ollama, "MAX_NUM_CTX", 32768), \
              mock.patch.object(ollama, "NUM_CTX_STEP", 4096), \
              mock.patch.object(ollama, "CONTEXT_SAFETY_TOKENS", 256):
+            ollama._max_ctx_cache["test-model"] = 16384
             history = [{"role": "user", "content": "important context " * 1200}]
             plan = ollama.plan_prompt_context(
                 "test-model", [{"role": "system", "content": "instructions"}],
@@ -68,6 +72,7 @@ class ModelContextPlannerTests(SimpleTestCase):
              mock.patch.object(ollama, "MAX_NUM_CTX", 32768), \
              mock.patch.object(ollama, "NUM_CTX_STEP", 4096), \
              mock.patch.object(ollama, "CONTEXT_SAFETY_TOKENS", 512):
+            ollama._max_ctx_cache["small-model"] = 4096
             plan = ollama.plan_prompt_context(
                 "small-model", [{"role": "system", "content": "instructions"}],
                 [{"role": "user", "content": "x" * 20000}],
