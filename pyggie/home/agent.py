@@ -443,8 +443,7 @@ def drive(run, model):
             if not more.strip() or getattr(run, "last_finish_reason", None) not in ("length", "max_tokens"):
                 break
         if not calls:
-            if (not getattr(run, "last_finish_reason", None) == "stream_incomplete"
-                    and getattr(run, "last_finish_reason", None) in ("length", "max_tokens")
+            if (getattr(run, "last_finish_reason", None) in ("length", "max_tokens")
                     and continuation_count >= 2):
                 yield "error", ("The response reached the model's generation limit and could not be fully continued. "
                                 "The text above may be incomplete.")
