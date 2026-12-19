@@ -2157,16 +2157,53 @@
 
     function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
     function getAiFamilyName() { return modelSel.selectedOptions?.[0]?.dataset.familyLabel || 'AI'; }
+    // Clipboard API is unavailable on ordinary HTTP origins such as http://helicon/.
+    // Fall back to execCommand so local-network deployments can still copy text.
+    async function writeClipboardText(text) {
+      if (navigator.clipboard?.writeText && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return;
+        } catch (error) {
+          // Continue to the legacy fallback when browser permission/API access fails.
+        }
+      }
+
+      const area = document.createElement('textarea');
+      area.value = String(text ?? '');
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.top = '0';
+      area.style.left = '-9999px';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.focus();
+      area.select();
+      area.setSelectionRange(0, area.value.length);
+
+      let copied = false;
+      try {
+        copied = document.execCommand('copy');
+      } finally {
+        area.remove();
+      }
+      if (!copied) throw new Error('Clipboard access is unavailable');
+    }
+
     async function copyMessage(button) {
       const row = button.closest('.message-row');
       const userText = row.querySelector('.msg-bubble.usr')?.innerText;
       const answers = [...row.querySelectorAll('.ai-body .answer')];
       const text = userText ?? (answers.length ? answers.map(el => el.innerText).join('\n\n') : row.querySelector('.ai-body')?.innerText) ?? '';
       try {
-        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
-        else { const area=document.createElement('textarea'); area.value=text; area.style.position='fixed'; area.style.opacity='0'; document.body.append(area); area.select(); document.execCommand('copy'); area.remove(); }
-        const old=button.textContent; button.textContent='Copied'; setTimeout(()=>button.textContent=old,1200);
-      } catch(e) { button.textContent='Copy failed'; setTimeout(()=>button.textContent='Copy',1500); }
+        await writeClipboardText(text);
+        const old = button.textContent;
+        button.textContent = 'Copied';
+        setTimeout(() => button.textContent = old, 1200);
+      } catch (error) {
+        button.textContent = 'Copy failed';
+        setTimeout(() => button.textContent = 'Copy', 1500);
+      }
     }
     function retryMessage(button) {
       const row = button.closest('.message-row'), prompt = row?.dataset.retryPrompt;
@@ -2877,10 +2914,16 @@
         label.textContent = lang;
         const btn = document.createElement('button');
         btn.textContent = 'copy';
-        btn.onclick = () => {
-          navigator.clipboard.writeText(code.textContent).then(() => {
-            btn.textContent = 'copied'; setTimeout(() => btn.textContent = 'copy', 1500);
-          });
+        btn.type = 'button';
+        btn.onclick = async () => {
+          try {
+            await writeClipboardText(code.textContent);
+            btn.textContent = 'copied';
+          } catch (error) {
+            btn.textContent = 'failed';
+            console.warn('Could not copy code block:', error);
+          }
+          setTimeout(() => btn.textContent = 'copy', 1500);
         };
         head.append(label, btn);
         pre.prepend(head);
