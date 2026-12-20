@@ -35,6 +35,8 @@ def recording_post(responses):
 class CtxResizeTests(SimpleTestCase):
     def setUp(self):
         ollama._ctx_overrides.clear()
+        ollama._max_ctx_cache.clear()
+        self.addCleanup(ollama._max_ctx_cache.clear)
         self.patches = [mock.patch.object(ollama, "get_caps", return_value=("completion",)),
                         mock.patch.object(ollama, "is_loaded", return_value=True),
                         mock.patch.object(ollama, "get_max_ctx", return_value=262144)]
@@ -63,16 +65,17 @@ class CtxResizeTests(SimpleTestCase):
         with mock.patch.object(ollama.requests, "post", post):
             events = list(ollama.chat_stream("m", [{"role": "user", "content": "q"}]))
         self.assertEqual([k for k, _ in events], ["status", "token"])
-        self.assertIn("4,525", events[0][1]); self.assertIn("12,288", events[0][1])
-        self.assertNotIn("num_ctx", sent[0]["options"])
-        self.assertEqual(sent[1]["options"]["num_ctx"], 12288)
+        self.assertIn("4,525", events[0][1]); self.assertIn("8,192", events[0][1])
+        self.assertEqual(sent[0]["options"]["num_ctx"], 4096)
+        self.assertEqual(sent[0]["options"]["num_predict"], 1024)
+        self.assertEqual(sent[1]["options"]["num_ctx"], 8192)
 
     def test_learned_size_is_reused_without_another_failure(self):
         with mock.patch.object(ollama.requests, "post", side_effect=[too_big(), good(), good()]) as post:
             list(ollama.chat_stream("m", [{"role": "user", "content": "q"}]))
             events = list(ollama.chat_stream("m", [{"role": "user", "content": "q2"}]))
         self.assertEqual([k for k, _ in events], ["token"])
-        self.assertEqual(post.call_args.kwargs["json"]["options"]["num_ctx"], 12288)
+        self.assertEqual(post.call_args.kwargs["json"]["options"]["num_ctx"], 8192)
 
     def test_unrelated_400_still_raises(self):
         bad = FakeResp(ok=False, status=400, text='{"error":"model not found"}')
@@ -93,5 +96,5 @@ class CtxResizeTests(SimpleTestCase):
         with mock.patch.object(ollama.requests, "post", post):
             events = list(agent._model_round("m", run))
         self.assertEqual([k for k, _ in events], ["status", "token"])
-        self.assertEqual(sent[1]["options"]["num_ctx"], 12288)
+        self.assertEqual(sent[1]["options"]["num_ctx"], 8192)
         self.assertEqual(sent[1]["timeout"], (15, 180))       # agent timeouts preserved

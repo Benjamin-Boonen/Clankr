@@ -29,12 +29,25 @@ back to the previous checkpoint and retained transcript.
 image payloads when over budget. Message roles, ordering, tool names, and tool-call metadata
 are retained where possible. The database transcript is never truncated.
 
+The history allowance is calculated for each request from the active model context window.
+System instructions, enabled tool schemas, an adaptive output reserve, and an estimation
+safety margin are deducted before history is compacted. The output reserve is capped by
+the requested generation limit and scales to 25% of the selected context window (minimum
+512 tokens) on smaller windows; the same value is sent as num_predict. The selected Ollama num_ctx starts
+at the configured default and grows in 4096-token steps only as the prompt requires it. The
+per-process context override is monotonic to avoid repeatedly reloading a model at smaller
+context sizes. The trained model limit and CLANKR_MAX_NUM_CTX are both respected.
+
 Defaults can be tuned with:
-- `CLANKR_HISTORY_TOKENS` (default: 10000 estimated tokens)
-- `CLANKR_RECENT_MESSAGES` (default: 10 messages retained verbatim before compaction)
+- CLANKR_HISTORY_TOKENS (default: 10000 estimated tokens; upper bound for history)
+- CLANKR_RECENT_MESSAGES (default: 10 messages retained verbatim before compaction)
+- CLANKR_DEFAULT_NUM_CTX (default: 4096; minimum initial Ollama context)
+- CLANKR_MAX_NUM_CTX (default: 32768; hard ceiling, also capped by model metadata)
+- CLANKR_CONTEXT_SAFETY_TOKENS (default: 512 tokens reserved for estimation error)
 
 These are estimates, not tokenizer-exact counts. Ollama's context-window resize remains a
-separate safety net; do not treat it as a substitute for compaction.
+separate safety net for prompts that still exceed the planned window; do not treat it as a
+substitute for compaction.
 
 ## Integration points
 
@@ -67,13 +80,12 @@ separate safety net; do not treat it as a substitute for compaction.
 
 ## Current limitations
 
-- Token counting is heuristic; model-specific tokenizers are not queried.
 - Semantic summarization costs one extra local model request when a new batch becomes eligible,
   in both normal chat and Agent Mode.
 - Historical retrieval is not yet implemented. Older detail is available through the durable
   transcript but is not automatically searched after checkpointing.
-- The configured history budget is still a fixed estimate rather than a value derived from the
-  selected model's active `num_ctx`, system prompt, tool schemas, and output reserve. Ollama's
-  context auto-resize remains the fallback; a model-aware prompt-budget pass is a separate follow-up.
-- The current compactor preserves tool-call metadata but cannot guarantee an exact budget when
-  unusually large non-text metadata alone exceeds the configured budget.
+- Token counting remains heuristic; model-specific tokenizers are not queried. The planner
+  accounts for system prompts, tool schemas, output reserve, and a configurable safety margin,
+  but unusually large non-text metadata can still exceed the estimate.
+- The context planner chooses a request-level num_ctx from the estimated prompt and model
+  limits. Ollama's context auto-resize remains a safety net if the estimate is still low.
