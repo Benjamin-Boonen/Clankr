@@ -25,7 +25,7 @@ TOOLS = [
     ollama.TOOLS[0], ollama.TOOLS[1],
     _fn("run_python", "Execute Python 3 code in the isolated chat workspace. NO NETWORK ACCESS. Requires explicit user approval for every execution.", {"code": S}, ["code"]),
     _fn("run_shell", "Execute a shell command from the chat workspace. ALWAYS requires explicit user approval for every execution.", {"command": S}, ["command"]),
-    _fn("write_file", "Write a text file in the workspace.", {"path": S, "content": S}, ["path", "content"]),
+    _fn("write_file", "Write a text file in the workspace. ALWAYS provide both required arguments: path (a non-empty relative file path) and content (the complete text to write). Do not omit path or use an absolute path.", {"path": S, "content": S}, ["path", "content"]),
     _fn("read_file", "Read a text file from the workspace.", {"path": S}, ["path"]),
     _fn("create_artifact", "Show the user a finished piece of work: a self-contained web page, SVG, Markdown document, Python script or shell script.",
         {"title": S, "kind": {"type": "string", "enum": ["html", "svg", "markdown", "python", "shell"]}, "content": S}, ["title", "kind", "content"]),
@@ -42,7 +42,7 @@ AGENT_PROMPT = (
     "If a search is empty or errors, don't rephrase and retry: state the limitation and use what you know. "
     "Check numerical calculations, including simple ones, with run_python before stating results; batch them "
     "into one script and print only what's needed. If unchecked, say so. "
-    "Use create_artifact for files to keep (kind=python/shell for scripts), write_file for multi-file work. "
+    "Use create_artifact for files to keep (kind=python/shell for scripts), write_file for multi-file work. For write_file, always pass both path and content; path must be a non-empty relative path inside the workspace. Never call it with a missing or guessed path. "
     "Attachments are in the workspace. Code runs only after user approval; if denied, adapt without retrying. "
     "run_python has no network. When done, call finish(summary) with a brief, truthful report."
     + plots.PLOT_PROMPT +
@@ -381,8 +381,23 @@ def execute(name, args, run):
             r = subprocess.run(args["command"], shell=True, cwd=ws, capture_output=True, text=True, timeout=60)
             return _clip(f"[exit {r.returncode}]\n{r.stdout}{r.stderr}")
         if name == "write_file":
-            p = _safe(ws, args["path"]); p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(args["content"]); return f"wrote {args['path']} ({len(args['content'])} chars)"
+            if not isinstance(args, dict):
+                return "Tool error: write_file arguments must be an object containing 'path' and 'content'."
+            path = args.get("path")
+            if not isinstance(path, str) or not path.strip():
+                return "Tool error: write_file is missing a valid 'path'. Supply a non-empty relative path (for example: reports/summary.md) and the complete 'content'."
+            if not isinstance(args.get("content"), str):
+                return "Tool error: write_file is missing valid text 'content'. Supply both 'path' and 'content'."
+            path = path.strip()
+            try:
+                p = _safe(ws, path)
+            except ValueError as exc:
+                return f"Tool error: invalid write_file path '{path}': {exc}"
+            if p == ws.resolve():
+                return "Tool error: write_file path must name a file, not the workspace directory."
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(args["content"], encoding="utf-8")
+            return f"wrote {path} ({len(args['content'])} chars)"
         if name == "read_file":
             return _clip(_safe(ws, args["path"]).read_text())
         if name == "create_artifact":
